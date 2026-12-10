@@ -189,8 +189,17 @@ func TestDeliverStopsWhenCanceled(t *testing.T) {
 	defer cancel()
 	start := time.Now()
 	_, err := (Sink{Command: "sleep 30; true"}).Deliver(ctx, []byte(value), &bytes.Buffer{}, &bytes.Buffer{})
-	if err == nil || time.Since(start) > 10*time.Second {
+	if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 10*time.Second {
 		t.Fatalf("returned %v after %v", err, time.Since(start))
+	}
+}
+
+func TestDeliverDoesNotWaitOnABackgroundChild(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses sh")
+	}
+	if _, _, _, err := deliver(t, Sink{Command: "cat >/dev/null; sleep 30 &"}); err != nil {
+		t.Fatalf("the command took the value, and Deliver said %v", err)
 	}
 }
 

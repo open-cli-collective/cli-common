@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"time"
 
@@ -193,7 +194,13 @@ func runCommand(ctx context.Context, command string, value []byte, stdout, stder
 	cmd.Stdin = bytes.NewReader(value)
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
-	if err := cmd.Run(); err != nil {
+	err := cmd.Run()
+	switch {
+	case ctx.Err() != nil:
+		return fmt.Errorf("the --to-command command was stopped: %w", ctx.Err())
+	case errors.Is(err, exec.ErrWaitDelay):
+		return nil // The command succeeded; something it left running holds the output.
+	case err != nil:
 		return fmt.Errorf("the --to-command command failed: %w", err)
 	}
 	return nil

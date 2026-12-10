@@ -400,9 +400,9 @@ a value printed once has to be rotated.
    path does not cost a value that was just minted. A command that mints a value
    the provider will not show again requires a destination.
 4. **A command that writes a payload another command printed refuses one that
-   holds `<redacted>`**, so a masked copy never replaces the live value. It looks
-   in the decoded payload: Go's JSON encoder writes the placeholder as
-   `\u003credacted\u003e`.
+   holds `<redacted>`**, so a masked copy never replaces the live value. Go's
+   JSON encoder writes the placeholder as `\u003credacted\u003e`, so it looks for
+   both.
 5. **Passthroughs are the exception to rule 1.** `raw`, `exec`, `query` and log
    downloads print what the caller's own request returned, and none of the
    CLI's own authentication.
