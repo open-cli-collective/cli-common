@@ -196,7 +196,8 @@ The lowercase/uppercase distinction between `-f` (`--field`) and `-F` (`--file`)
 
 - Output-shape flags (`--id`, `--extended`, `--fulltext`, `--fields`) — see `output-and-rendering.md` §3.
 - Pagination cursor (`--next-page-token`).
-- Safety flags (`--force` on any risky mutation; `--overwrite` on credential writes only per `working-with-secrets.md` §1.5.1; `--non-interactive` on `init` only per `scriptability.md` §1.2 — NOT a global flag).
+- Safety flags (`--force` on any risky mutation; `--overwrite` on credential writes and `--to-file` only per `working-with-secrets.md` §1.5.1 and §1.13; `--non-interactive` on `init` only per `scriptability.md` §1.2 — NOT a global flag).
+- Secret value flags (`--reveal`, `--to-file`, `--to-command`), reserved for the meaning in `working-with-secrets.md` §1.13.
 - Boolean toggles (`--no-wait`, `--no-browser`, `--no-color`, `--no-verify`, `--show-components`, `--custom-fields`).
 - Enum filters (`--state`, `--auth-method`).
 - One-off operation knobs (`--to-project`, `--to-type`, `--cloud-id`).

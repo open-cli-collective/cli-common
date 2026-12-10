@@ -356,7 +356,7 @@ A CLI is compliant with this standard when all of the following are true at runt
 5. **`config clear --all` returns the active profile's config + credentials + cache to a pre-install state** — config file, keyring entries under the active ref, caches, and empty parent directories. Inactive profiles are not touched; the data pillar (`working-with-state.md` §5) is not touched (§1.7.2).
 6. **Legacy plaintext config migrates once on first read, then the plaintext field is removed from disk.** The migration prints one line to stderr and emits `_migration` in JSON output paths (§1.8). Re-running the CLI after migration finds no plaintext fields to migrate. Conflicts between plaintext and existing keyring values fail loudly per §1.8, never resolve silently. The migration test invokes the real CLI entrypoint on the migrating invocation and asserts the required migration signal is emitted on the relevant output path: stderr for human output and `_migration` for JSON output. At least one test covers migration followed by a non-zero command exit; the migration signal must still be emitted before process exit.
 7. **The standard's contracts hold identically on macOS, Windows, and Linux.** Where the Linux file backend is in use, `config show` says so. A locked Linux Secret Service fails closed (§1.4); the CLI never silently downgrades a working desktop install to the file backend.
-8. **No secret material appears in any output the CLI emits** — see §1.12.
+8. **No secret material appears in any output the CLI emits unless the caller asked for it** — see §1.12 and §1.13.
 9. **`set-credential` accepts only allowed keys via stdin or env, never via flag value.** Disallowed keys fail loudly (§1.5.2).
 10. **The bundle key set conforms to the CLI's Part 2 section.** Every secret key the CLI can write, migrate, resolve, show, or clear under the active `credential_ref` is listed in that CLI's §2.x section, with required/optional status. Tests enumerate the active bundle after `init`, `set-credential`, migration, and clear flows and assert exact equality with the keys expected for that scenario. No unlisted key may appear.
 11. **No intra-credential shadowing exists unless explicitly sanctioned.** A logical access credential resolves from one key. If a CLI's §2.x section explicitly permits multiple keys for the same logical credential, tests cover every write target and every higher-precedence key that could shadow it: after ingress or migration, normal resolution returns the value just written, and lower-precedence writes clear or update any higher-precedence keys that would otherwise shadow them.
@@ -375,6 +375,44 @@ Storage is only half the problem. A CLI that puts secrets in the keyring but spi
 - **Shell completion scripts.** Completion handlers that read partial command lines (for argument completion) never log the input, because users do tab-complete `--token=xoxb-` and watch it get captured.
 
 **Test obligation.** The acceptance test suite for each CLI includes a "no-leak" test: run every command class with a known-distinctive token value loaded into the keyring, capture all output channels (stdout, stderr, any log files the CLI writes), and grep for the token. Any hit fails the build.
+
+## §1.13 Commands that handle a secret value
+
+§1.12 is about a tool's own credentials. The same holds for every secret a
+command reads from a provider, mints, resets or types into a login page: an API
+key, token, JWT, password, one-time code or its seed, client secret, private
+key, connection string with a password in it, pre-signed URL, or sign-in URL
+that needs no further login. Agents run these tools and their output is kept in
+transcripts, so a value printed once has to be rotated.
+
+1. **Default output never contains the value**, in text or JSON. A pipe gets
+   the same output as a terminal, because a transcript or a CI log looks like a
+   pipe. A field holding a secret shows `<redacted>`, or nothing when there is no
+   value; never its first or last characters.
+2. **The caller asks with a flag.** `--reveal` prints the value.
+   `--to-file <path>` writes it to a new file with mode 0600 (`--overwrite`
+   replaces one). `--to-command <command>` runs a shell command with the value on
+   its stdin. They exclude each other, and the bytes are the value's own, with no
+   newline added. Where the value belongs in a program's environment, the
+   command takes the program after `--` instead.
+3. **The destination is checked before the provider is called**, so a mistyped
+   path does not cost a value that was just minted. A command that mints a value
+   the provider will not show again requires a destination.
+4. **A command that writes a payload another command printed refuses one that
+   contains `<redacted>`**, so a masked copy never replaces the live value.
+5. **Passthroughs** (`raw`, `exec`, `query`, log downloads) print what the
+   caller's own request returned. They print none of the tool's own
+   authentication, in headers or bodies.
+6. **An error never quotes a secret.** Several libraries quote their input: a
+   failed Playwright `Fill` or `Type` puts the typed value in its call log,
+   `url.Parse` and `*url.Error` quote the URL, and a decode error that includes
+   the response body includes the token in it. Scrub these, or replace them with
+   fixed text.
+7. **Each such command has a test** that stubs the provider with a distinctive
+   value and finds it in neither stdout nor stderr by default.
+
+The [`secretout`](../secretout) package implements rules 1, 2, 3 and 6: the
+flags, the placeholder, the delivery and `ScrubError`.
 
 ---
 
