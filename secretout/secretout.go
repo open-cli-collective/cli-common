@@ -1,7 +1,7 @@
-// Package secretout is how a CLI handles a secret value it reads or mints: it
-// masks the value in output, prints it only when the caller passes --reveal,
-// and delivers it to a file or to a command's stdin without printing it. The
-// rule it implements is docs/working-with-secrets.md §1.13.
+// Package secretout is how a CLI hands its caller a secret value it read or
+// minted: it masks the value in output, prints it only when the caller passes
+// --reveal, and delivers it to a file or to a command's stdin without printing
+// it. The rule it implements is docs/working-with-secrets.md §1.13.
 //
 // There is no terminal check: an agent transcript and a CI log look the same as
 // a pipe into a secret store, so the caller names the destination.
@@ -9,13 +9,14 @@ package secretout
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
+
+	"github.com/spf13/pflag"
 )
 
 // Redacted stands in for a secret value wherever one is shown, in text and JSON.
@@ -30,12 +31,20 @@ func Mask(value string) string {
 	return Redacted
 }
 
-// The ways a caller can name a destination wrongly. Each is a usage error.
+// ContainsRedacted reports whether data holds Redacted, as text or as Go's JSON
+// encoder escapes it. A command that writes a payload another command printed
+// refuses one that does: the masked copy would replace the live value.
+func ContainsRedacted(data []byte) bool {
+	return bytes.Contains(data, []byte(Redacted)) || bytes.Contains(data, []byte(`\u003credacted\u003e`))
+}
+
+// The ways a caller can name a destination wrongly, all usage errors.
 var (
-	ErrNoDestination        = errors.New("no destination for the secret; pass one of --to-file, --to-command or --reveal")
+	ErrNoDestination        = errors.New("no destination for the secret; pass one of --to-file, --to-command and --reveal")
 	ErrManyDestinations     = errors.New("pass only one of --to-file, --to-command and --reveal")
 	ErrOverwriteWithoutFile = errors.New("--overwrite goes with --to-file")
 	ErrExists               = errors.New("file exists; pass --overwrite to replace it")
+	ErrIsDirectory          = errors.New("--to-file names a directory")
 )
 
 // Sink is where the caller asked a secret value to go. The zero Sink means the
@@ -48,28 +57,35 @@ type Sink struct {
 	Command string
 }
 
-// FlagSet is the part of a flag set AddFlags needs. Both pflag's (a cobra
-// command's Flags()) and the standard library's have it.
-type FlagSet interface {
-	BoolVar(p *bool, name string, value bool, usage string)
-	StringVar(p *string, name string, value string, usage string)
+// AddFlags registers --reveal, --to-file, --overwrite and --to-command.
+// what names the value in their help, such as "the access token".
+func AddFlags(fs *pflag.FlagSet, s *Sink, what string) {
+	fs.BoolVar(&s.Reveal, "reveal", false, "Print "+what+"; it stays in terminal history, CI logs and agent transcripts")
+	fs.Var((*destination)(&s.File), "to-file", "Write "+what+" to this path, created with mode 0600, without printing it")
+	fs.BoolVar(&s.Overwrite, "overwrite", false, "Let --to-file replace an existing file")
+	fs.Var((*destination)(&s.Command), "to-command", "Run this shell command with "+what+" on its stdin, without printing it")
 }
 
-// AddFlags registers --reveal, --to-file, --overwrite and --to-command on fs.
-// what names the value in their help, such as "the access token".
-func AddFlags(fs FlagSet, s *Sink, what string) {
-	fs.BoolVar(&s.Reveal, "reveal", false, "Print "+what+"; it stays in terminal history, CI logs and agent transcripts")
-	fs.StringVar(&s.File, "to-file", "", "Write "+what+" to this path, created with mode 0600, without printing it")
-	fs.BoolVar(&s.Overwrite, "overwrite", false, "Let --to-file replace an existing file")
-	fs.StringVar(&s.Command, "to-command", "", "Run this shell command with "+what+" on its stdin, without printing it")
+// destination refuses an empty value, which is what an unset shell variable
+// passes: taken as no destination, the command would mask the value and succeed.
+type destination string
+
+func (d *destination) Set(value string) error {
+	if value == "" {
+		return errors.New("it is empty")
+	}
+	*d = destination(value)
+	return nil
 }
+
+func (d *destination) String() string { return string(*d) }
+func (d *destination) Type() string   { return "string" }
 
 // Delivers reports whether the caller named a file or a command.
 func (s Sink) Delivers() bool { return s.File != "" || s.Command != "" }
 
-// Check reports a destination the caller named wrongly. A command calls it
-// before it reads or mints the secret, so a mistake costs no upstream call and
-// loses no value.
+// Check reports a destination that cannot take the value. A command calls it
+// before it reads or mints the secret, so a mistake loses no value.
 func (s Sink) Check() error {
 	named := 0
 	for _, asked := range []bool{s.Reveal, s.File != "", s.Command != ""} {
@@ -82,13 +98,8 @@ func (s Sink) Check() error {
 		return ErrManyDestinations
 	case s.Overwrite && s.File == "":
 		return ErrOverwriteWithoutFile
-	}
-	if s.File != "" && !s.Overwrite {
-		if _, err := os.Lstat(s.File); err == nil {
-			return fmt.Errorf("%s: %w", s.File, ErrExists)
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
+	case s.File != "":
+		return checkFile(s.File, s.Overwrite)
 	}
 	return nil
 }
@@ -102,82 +113,81 @@ func (s Sink) Require() error {
 	return s.Check()
 }
 
-// Deliver writes the value, byte for byte, to the file or the command's stdin
-// the caller named. The command's own output goes to stdout and stderr.
-func (s Sink) Deliver(value []byte, stdout, stderr io.Writer) error {
-	if !s.Delivers() {
-		return ErrNoDestination
-	}
-	if err := s.Check(); err != nil {
+func checkFile(path string, overwrite bool) error {
+	info, err := os.Lstat(path)
+	switch {
+	case err == nil && info.IsDir():
+		return fmt.Errorf("%s: %w", path, ErrIsDirectory)
+	case err == nil && !overwrite:
+		return fmt.Errorf("%s: %w", path, ErrExists)
+	case err != nil && !errors.Is(err, os.ErrNotExist):
 		return err
 	}
-	if s.File != "" {
-		return writeFile(s.File, value, s.Overwrite)
+	probe, err := os.CreateTemp(filepath.Dir(path), ".secretout-*")
+	if err != nil {
+		return fmt.Errorf("--to-file cannot be written: %w", err)
 	}
-	return runCommand(s.Command, value, stdout, stderr)
+	_ = probe.Close()
+	return os.Remove(probe.Name())
 }
 
-// Describe says where Deliver put the value, for a confirmation line.
-func (s Sink) Describe() string {
-	if s.File != "" {
-		return "wrote it to " + s.File
+// Deliver writes the value, byte for byte, to the file or the command's stdin
+// the caller named, and returns a line saying where it went. The command's own
+// output goes to stdout and stderr. It is for a Sink that Delivers: the command
+// itself prints a revealed or masked value.
+func (s Sink) Deliver(ctx context.Context, value []byte, stdout, stderr io.Writer) (string, error) {
+	if err := s.Check(); err != nil {
+		return "", err
 	}
-	return "sent it to the --to-command command"
+	switch {
+	case s.File != "" && s.Overwrite:
+		return "wrote it to " + s.File, replaceFile(s.File, value)
+	case s.File != "":
+		return "wrote it to " + s.File, createFile(s.File, value)
+	case s.Command != "":
+		return "sent it to the --to-command command", runCommand(ctx, s.Command, value, stdout, stderr)
+	}
+	return "", errors.New("no file or command to deliver the secret to")
 }
 
-// writeFile moves a finished 0600 file into place, so no reader sees part of
-// the value and a failure leaves no file. Without overwrite the move is a hard
-// link, which fails when path exists, so a file created after Check stays.
-func writeFile(path string, value []byte, overwrite bool) error {
+// replaceFile moves a finished 0600 file into place, so a failure keeps the old
+// file and no reader sees part of the value.
+func replaceFile(path string, value []byte) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
 	if err != nil {
 		return err
 	}
 	defer func() { _ = os.Remove(tmp.Name()) }()
-	if err := fill(tmp, value); err != nil {
-		_ = tmp.Close()
+	_, err = tmp.Write(value)
+	if err := errors.Join(err, tmp.Chmod(0o600), tmp.Sync(), tmp.Close()); err != nil {
 		return err
 	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if overwrite {
-		return os.Rename(tmp.Name(), path)
-	}
-	if err := os.Link(tmp.Name(), path); err != nil {
-		if errors.Is(err, os.ErrExist) {
-			return fmt.Errorf("%s: %w", path, ErrExists)
-		}
-		return err
-	}
-	return nil
+	return os.Rename(tmp.Name(), path)
 }
 
-func fill(f *os.File, value []byte) error {
-	if err := f.Chmod(0o600); err != nil {
+// createFile fails when path exists, so a file made since Check stays.
+func createFile(path string, value []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // the path the caller named
+	if errors.Is(err, os.ErrExist) {
+		return fmt.Errorf("%s: %w", path, ErrExists)
+	}
+	if err != nil {
 		return err
 	}
-	if _, err := f.Write(value); err != nil {
-		return err
+	_, err = f.Write(value)
+	if err = errors.Join(err, f.Close()); err != nil {
+		_ = os.Remove(path)
 	}
-	return f.Sync()
+	return err
 }
 
-func runCommand(command string, value []byte, stdout, stderr io.Writer) error {
-	shell, flag := "sh", "-c"
-	if runtime.GOOS == "windows" {
-		shell, flag = "cmd", "/C"
-	}
-	cmd := exec.Command(shell, flag, command) //nolint:gosec // running the caller's own command is the purpose of --to-command
+func runCommand(ctx context.Context, command string, value []byte, stdout, stderr io.Writer) error {
+	cmd := shellCommand(ctx, command)
 	cmd.Stdin = bytes.NewReader(value)
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	if err := cmd.Run(); err != nil {
-		var exit *exec.ExitError
-		if errors.As(err, &exit) {
-			return fmt.Errorf("the --to-command command exited with status %d", exit.ExitCode())
-		}
-		return fmt.Errorf("the --to-command command could not run: %w", err)
+		return fmt.Errorf("the --to-command command failed: %w", err)
 	}
 	return nil
 }

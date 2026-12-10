@@ -101,7 +101,7 @@ Corollaries:
 
 ### §3.2 Credential/keyring writes — separate flag, separate concern
 
-Credential and keyring writes use **`--overwrite`** per `working-with-secrets.md` §1.5.1 — a single, narrowly-scoped meaning: "the keyring entries I'm about to write may already exist; replace them instead of failing." It does not suppress prompts elsewhere, does not lower verification strictness, does not affect file overwrite behavior outside the keyring.
+Credential and keyring writes use **`--overwrite`** per `working-with-secrets.md` §1.5.1 — a single, narrowly-scoped meaning: "the keyring entries I'm about to write may already exist; replace them instead of failing." It does not suppress prompts elsewhere, does not lower verification strictness, does not affect file overwrite behavior outside the keyring. (`--to-file` takes a flag of the same name for the file it writes, `working-with-secrets.md` §1.13.)
 
 **New CLIs MUST use `--overwrite` for credential replacement, not `--force`.** `--force` is NOT a canonical synonym; it survives only as a compatibility alias on CLIs where it predates the §1.5.1 rule. From `working-with-secrets.md` §1.5.1: "`--overwrite` (preferred name; `--force` is the legacy alias)" — `--overwrite` is the standard form for new code.
 

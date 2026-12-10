@@ -2,19 +2,28 @@ package secretout
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
-	"flag"
-	"fmt"
 	"io/fs"
-	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/spf13/pflag"
 )
 
 const value = "distinctive-secret-value"
+
+func deliver(t *testing.T, s Sink) (stdout, stderr, said string, err error) {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	said, err = s.Deliver(context.Background(), []byte(value), &out, &errOut)
+	return out.String(), errOut.String(), said, err
+}
 
 func TestMaskShowsPresenceOnly(t *testing.T) {
 	if got := Mask(value); got != Redacted {
@@ -26,57 +35,65 @@ func TestMaskShowsPresenceOnly(t *testing.T) {
 }
 
 func TestCheck(t *testing.T) {
-	existing := filepath.Join(t.TempDir(), "existing")
+	dir := t.TempDir()
+	existing := filepath.Join(dir, "existing")
 	if err := os.WriteFile(existing, []byte("old"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cases := []struct {
-		name    string
-		sink    Sink
-		check   error
-		require error
+		name string
+		sink Sink
+		want error
 	}{
-		{"nothing asked", Sink{}, nil, ErrNoDestination},
-		{"reveal", Sink{Reveal: true}, nil, nil},
-		{"command", Sink{Command: "c"}, nil, nil},
-		{"new file", Sink{File: existing + ".new"}, nil, nil},
-		{"file and command", Sink{File: "f", Command: "c"}, ErrManyDestinations, ErrManyDestinations},
-		{"reveal and file", Sink{Reveal: true, File: "f"}, ErrManyDestinations, ErrManyDestinations},
-		{"overwrite without file", Sink{Command: "c", Overwrite: true}, ErrOverwriteWithoutFile, ErrOverwriteWithoutFile},
-		{"existing file", Sink{File: existing}, ErrExists, ErrExists},
-		{"existing file, overwrite", Sink{File: existing, Overwrite: true}, nil, nil},
+		{"nothing asked", Sink{}, nil},
+		{"reveal", Sink{Reveal: true}, nil},
+		{"command", Sink{Command: "c"}, nil},
+		{"new file", Sink{File: filepath.Join(dir, "new")}, nil},
+		{"file and command", Sink{File: filepath.Join(dir, "new"), Command: "c"}, ErrManyDestinations},
+		{"reveal and file", Sink{Reveal: true, File: filepath.Join(dir, "new")}, ErrManyDestinations},
+		{"overwrite without file", Sink{Command: "c", Overwrite: true}, ErrOverwriteWithoutFile},
+		{"existing file", Sink{File: existing}, ErrExists},
+		{"existing file, overwrite", Sink{File: existing, Overwrite: true}, nil},
+		{"directory, overwrite", Sink{File: dir, Overwrite: true}, ErrIsDirectory},
+		{"missing parent", Sink{File: filepath.Join(dir, "missing", "new")}, fs.ErrNotExist},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := tc.sink.Check(); !errors.Is(err, tc.check) {
-				t.Errorf("Check = %v, want %v", err, tc.check)
-			}
-			if err := tc.sink.Require(); !errors.Is(err, tc.require) {
-				t.Errorf("Require = %v, want %v", err, tc.require)
+			err := tc.sink.Check()
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("Check = %v, want %v", err, tc.want)
 			}
 		})
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+		t.Fatalf("Check left %d entries, want only the existing file", len(entries))
 	}
 }
 
 func TestAddFlagsFillsTheSink(t *testing.T) {
 	var s Sink
-	fs := flag.NewFlagSet("x", flag.ContinueOnError)
-	AddFlags(fs, &s, "the token")
-	if err := fs.Parse([]string{"--to-file", "f", "--overwrite"}); err != nil {
+	flags := pflag.NewFlagSet("x", pflag.ContinueOnError)
+	AddFlags(flags, &s, "the token")
+	if err := flags.Parse([]string{"--to-file", "f", "--overwrite"}); err != nil {
 		t.Fatal(err)
 	}
 	if want := (Sink{File: "f", Overwrite: true}); s != want {
 		t.Fatalf("sink = %+v, want %+v", s, want)
 	}
-	if usage := fs.Lookup("reveal").Usage; !strings.Contains(usage, "the token") {
+	if usage := flags.Lookup("reveal").Usage; !strings.Contains(usage, "the token") {
 		t.Fatalf("--reveal help does not name the value: %q", usage)
+	}
+	for _, flag := range []string{"--to-file", "--to-command"} {
+		if err := flags.Parse([]string{flag, ""}); err == nil {
+			t.Errorf("%s took an empty value", flag)
+		}
 	}
 }
 
 func TestDeliverToFileWritesOwnerOnlyExactBytes(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "token")
-	var out, errOut bytes.Buffer
-	if err := (Sink{File: path}).Deliver([]byte(value), &out, &errOut); err != nil {
+	stdout, stderr, said, err := deliver(t, Sink{File: path})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if got, err := os.ReadFile(path); err != nil || string(got) != value { //nolint:gosec // a path the test made
@@ -88,10 +105,10 @@ func TestDeliverToFileWritesOwnerOnlyExactBytes(t *testing.T) {
 			t.Fatalf("mode %v, err %v", info.Mode().Perm(), err)
 		}
 	}
-	assertNoValue(t, out.String()+errOut.String())
-	if entries, _ := os.ReadDir(filepath.Dir(path)); len(entries) != 1 {
-		t.Fatalf("left %d entries in the directory, want only the file", len(entries))
+	if !strings.Contains(said, path) {
+		t.Fatalf("confirmation %q does not name the file", said)
 	}
+	assertNoValue(t, stdout+stderr+said)
 }
 
 func TestDeliverKeepsAnExistingFileUnlessOverwrite(t *testing.T) {
@@ -99,14 +116,14 @@ func TestDeliverKeepsAnExistingFileUnlessOverwrite(t *testing.T) {
 	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// writeFile directly: a file that appeared after Check.
-	if err := writeFile(path, []byte(value), false); !errors.Is(err, ErrExists) {
+	// createFile directly: a file that appeared after Check.
+	if err := createFile(path, []byte(value)); !errors.Is(err, ErrExists) {
 		t.Fatalf("err = %v, want ErrExists", err)
 	}
 	if got, _ := os.ReadFile(path); string(got) != "old" { //nolint:gosec // a path the test made
 		t.Fatalf("file now holds %q", got)
 	}
-	if err := (Sink{File: path, Overwrite: true}).Deliver([]byte(value), &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
+	if _, _, _, err := deliver(t, Sink{File: path, Overwrite: true}); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := os.ReadFile(path); string(got) != value { //nolint:gosec // a path the test made
@@ -115,60 +132,67 @@ func TestDeliverKeepsAnExistingFileUnlessOverwrite(t *testing.T) {
 }
 
 func TestDeliverToCommandUsesItsStdin(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("uses sh")
-	}
 	got := filepath.Join(t.TempDir(), "got")
-	var out, errOut bytes.Buffer
-	if err := (Sink{Command: "cat > '" + got + "'; echo stored; echo note >&2"}).Deliver([]byte(value), &out, &errOut); err != nil {
+	command := `cat > "` + got + `"; echo "a b"; echo note >&2`
+	wantOut := "a b\n"
+	if runtime.GOOS == "windows" {
+		command = `more > "` + got + `" & echo "a b" & echo note >&2`
+		wantOut = "\"a b\""
+	}
+	stdout, stderr, said, err := deliver(t, Sink{Command: command})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := os.ReadFile(got); string(b) != value { //nolint:gosec // a path the test made
+	if b, _ := os.ReadFile(got); !strings.Contains(string(b), value) { //nolint:gosec // a path the test made
 		t.Fatalf("command read %q", b)
 	}
-	if out.String() != "stored\n" || errOut.String() != "note\n" {
-		t.Fatalf("stdout %q, stderr %q", out.String(), errOut.String())
+	if !strings.Contains(stdout, wantOut) || !strings.Contains(stderr, "note") {
+		t.Fatalf("stdout %q, stderr %q", stdout, stderr)
 	}
+	assertNoValue(t, stdout+stderr+said)
 }
 
-func TestDeliverCommandFailureNamesTheStatus(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("uses sh")
-	}
-	err := (Sink{Command: "cat >/dev/null; exit 7"}).Deliver([]byte(value), &bytes.Buffer{}, &bytes.Buffer{})
-	if err == nil || !strings.Contains(err.Error(), "status 7") {
-		t.Fatalf("err = %v, want the exit status", err)
+func TestDeliverCommandFailureKeepsTheExitStatus(t *testing.T) {
+	_, _, _, err := deliver(t, Sink{Command: "exit 7"})
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 7 {
+		t.Fatalf("err = %v, want exit status 7", err)
 	}
 	assertNoValue(t, err.Error())
 }
 
-func TestDeliverWithoutADestinationFails(t *testing.T) {
-	if err := (Sink{Reveal: true}).Deliver([]byte(value), &bytes.Buffer{}, &bytes.Buffer{}); !errors.Is(err, ErrNoDestination) {
-		t.Fatalf("err = %v", err)
-	}
-}
-
-func TestScrubErrorRemovesValuesAndKeepsTheChain(t *testing.T) {
-	const odd = `p"w&d=1 2`
-	err := fmt.Errorf("fill(%q) as fill(\"%s\") then GET https://h/?t=%s&u=%s: %w", odd, odd, url.QueryEscape(odd), value, fs.ErrPermission)
-	got := ScrubError(err, "", odd, value)
-	for _, leaked := range []string{odd, `p\"w`, url.QueryEscape(odd), value} {
-		if strings.Contains(got.Error(), leaked) {
-			t.Errorf("%q still in %q", leaked, got)
+func TestDeliverNeedsAFileOrACommand(t *testing.T) {
+	for _, s := range []Sink{{}, {Reveal: true}} {
+		if _, _, _, err := deliver(t, s); err == nil {
+			t.Errorf("%+v delivered", s)
 		}
 	}
-	if !errors.Is(got, fs.ErrPermission) {
-		t.Error("the wrapped error is lost")
+}
+
+func TestRequireNeedsADestination(t *testing.T) {
+	if err := (Sink{}).Require(); !errors.Is(err, ErrNoDestination) {
+		t.Fatalf("err = %v", err)
+	}
+	for _, s := range []Sink{{Reveal: true}, {Command: "c"}, {File: filepath.Join(t.TempDir(), "new")}} {
+		if err := s.Require(); err != nil {
+			t.Errorf("%+v: %v", s, err)
+		}
 	}
 }
 
-func TestScrubErrorLeavesOtherErrorsAlone(t *testing.T) {
-	err := errors.New("timeout")
-	if got := ScrubError(err, value); got != err { //nolint:errorlint // the same error, not one that wraps it
-		t.Fatalf("got %v", got)
+func TestContainsRedactedSeesBothSpellings(t *testing.T) {
+	encoded, err := json.Marshal(map[string]string{"token": Mask(value)})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if ScrubError(nil, value) != nil {
-		t.Fatal("nil became an error")
+	for data, want := range map[string]bool{
+		string(encoded):             true,
+		"token: " + Redacted:        true,
+		`{"token":"` + value + `"}`: false,
+	} {
+		if got := ContainsRedacted([]byte(data)); got != want {
+			t.Errorf("ContainsRedacted(%s) = %v", data, got)
+		}
 	}
 }
 

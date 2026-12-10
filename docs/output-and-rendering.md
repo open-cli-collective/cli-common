@@ -139,7 +139,7 @@ A JSON output path does NOT duplicate the human migration notice on stderr; that
 
 The user can always `1>` data and `2>` chatter without contamination.
 
-Neither stream carries a secret value unless the caller passes `--reveal`: `working-with-secrets.md` §1.13.
+Neither stream carries a secret value unless the caller asks for it (`working-with-secrets.md` §1.13).
 
 Renderer reference: `atlassian-cli/shared/present/render.go:15` — `Render(model *OutputModel, style Style) RenderedOutput` returns a struct with separate `Stdout` and `Stderr` strings. Routing is **explicit** via section types (`MessageSection` etc. set `StreamStderr`); the zero value routes to stdout. Do not infer routing from section type alone.
 
