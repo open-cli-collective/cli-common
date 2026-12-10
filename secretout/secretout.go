@@ -196,12 +196,12 @@ func runCommand(ctx context.Context, command string, value []byte, stdout, stder
 	cmd.Stderr = stderr
 	err := cmd.Run()
 	switch {
+	case err == nil:
+		return nil
 	case ctx.Err() != nil:
 		return fmt.Errorf("the --to-command command was stopped: %w", ctx.Err())
 	case errors.Is(err, exec.ErrWaitDelay):
 		return nil // The command succeeded; something it left running holds the output.
-	case err != nil:
-		return fmt.Errorf("the --to-command command failed: %w", err)
 	}
-	return nil
+	return fmt.Errorf("the --to-command command failed: %w", err)
 }

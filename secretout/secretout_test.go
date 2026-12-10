@@ -198,8 +198,9 @@ func TestDeliverDoesNotWaitOnABackgroundChild(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses sh")
 	}
-	if _, _, _, err := deliver(t, Sink{Command: "cat >/dev/null; sleep 30 &"}); err != nil {
-		t.Fatalf("the command took the value, and Deliver said %v", err)
+	start := time.Now()
+	if _, _, _, err := deliver(t, Sink{Command: "cat >/dev/null; sleep 30 &"}); err != nil || time.Since(start) > 10*time.Second {
+		t.Fatalf("the command took the value, and Deliver said %v after %v", err, time.Since(start))
 	}
 }
 
