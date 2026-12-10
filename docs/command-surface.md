@@ -101,7 +101,7 @@ Corollaries:
 
 ### §3.2 Credential/keyring writes — separate flag, separate concern
 
-Credential and keyring writes use **`--overwrite`** per `working-with-secrets.md` §1.5.1 — a single, narrowly-scoped meaning: "the keyring entries I'm about to write may already exist; replace them instead of failing." It does not suppress prompts elsewhere, does not lower verification strictness, does not affect file overwrite behavior outside the keyring.
+Credential and keyring writes use **`--overwrite`** per `working-with-secrets.md` §1.5.1 — a single, narrowly-scoped meaning: "the keyring entries I'm about to write may already exist; replace them instead of failing." It does not suppress prompts elsewhere, does not lower verification strictness, does not affect file overwrite behavior outside the keyring. (`--to-file` takes a flag of the same name for the file it writes, `working-with-secrets.md` §1.13.)
 
 **New CLIs MUST use `--overwrite` for credential replacement, not `--force`.** `--force` is NOT a canonical synonym; it survives only as a compatibility alias on CLIs where it predates the §1.5.1 rule. From `working-with-secrets.md` §1.5.1: "`--overwrite` (preferred name; `--force` is the legacy alias)" — `--overwrite` is the standard form for new code.
 
@@ -196,7 +196,8 @@ The lowercase/uppercase distinction between `-f` (`--field`) and `-F` (`--file`)
 
 - Output-shape flags (`--id`, `--extended`, `--fulltext`, `--fields`) — see `output-and-rendering.md` §3.
 - Pagination cursor (`--next-page-token`).
-- Safety flags (`--force` on any risky mutation; `--overwrite` on credential writes only per `working-with-secrets.md` §1.5.1; `--non-interactive` on `init` only per `scriptability.md` §1.2 — NOT a global flag).
+- Safety flags (`--force` on any risky mutation; `--overwrite` on credential writes and `--to-file` only per `working-with-secrets.md` §1.5.1 and §1.13; `--non-interactive` on `init` only per `scriptability.md` §1.2 — NOT a global flag).
+- Secret value flags (`--reveal`, `--to-file`, `--to-command`), reserved for the meaning in `working-with-secrets.md` §1.13.
 - Boolean toggles (`--no-wait`, `--no-browser`, `--no-color`, `--no-verify`, `--show-components`, `--custom-fields`).
 - Enum filters (`--state`, `--auth-method`).
 - One-off operation knobs (`--to-project`, `--to-type`, `--cloud-id`).

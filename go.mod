@@ -8,6 +8,7 @@ require (
 	github.com/byteness/percent v0.2.2
 	github.com/dvsekhvalnov/jose2go v1.8.0
 	github.com/godbus/dbus/v5 v5.2.2
+	github.com/spf13/pflag v1.0.9
 )
 
 require (

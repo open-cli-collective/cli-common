@@ -180,6 +180,7 @@ stdout = data, stderr = side channel. Full rules at `output-and-rendering.md` §
 - A script doing `RESULT=$(<tool> ...)` captures stdout. The CLI MUST NOT leak progress, prompts, warnings, or migration notices into that capture.
 - A script doing `<tool> ... 2>/dev/null` SHOULD still get the data it wanted on stdout.
 - JSON output paths put `_migration` envelopes at the top level of the stdout JSON response, not on stderr (per `working-with-secrets.md` §1.8). Human paths put the migration notice on stderr only.
+- A script that needs a secret value takes it with `--to-command` or `--to-file` (`working-with-secrets.md` §1.13) rather than from stdout, which shows `<redacted>` in its place.
 
 ---
 

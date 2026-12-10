@@ -116,6 +116,7 @@ Perform an accessibility-focused review and remediation pass...
 - No structured format.
 - Ambiguity errors list all matches (see §7).
 - Unknown-entity errors suggest `<tool> refresh <resource>` where a cache could be stale (see `working-with-state.md` §4.6).
+- An error never quotes a secret (see `working-with-secrets.md` §1.13).
 
 ### §4.6 Mutation success output — mirror the post-state
 
@@ -137,6 +138,8 @@ The two streams have separate semantic roles. New commands MUST respect this dis
 A JSON output path does NOT duplicate the human migration notice on stderr; that is the whole point of the `_migration` field — automation gets it inline, humans get it on stderr, and the two paths do not interleave.
 
 The user can always `1>` data and `2>` chatter without contamination.
+
+Neither stream carries a secret value unless the caller asks for it (`working-with-secrets.md` §1.13).
 
 Renderer reference: `atlassian-cli/shared/present/render.go:15` — `Render(model *OutputModel, style Style) RenderedOutput` returns a struct with separate `Stdout` and `Stderr` strings. Routing is **explicit** via section types (`MessageSection` etc. set `StreamStderr`); the zero value routes to stdout. Do not infer routing from section type alone.
 
