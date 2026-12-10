@@ -356,7 +356,7 @@ A CLI is compliant with this standard when all of the following are true at runt
 5. **`config clear --all` returns the active profile's config + credentials + cache to a pre-install state** — config file, keyring entries under the active ref, caches, and empty parent directories. Inactive profiles are not touched; the data pillar (`working-with-state.md` §5) is not touched (§1.7.2).
 6. **Legacy plaintext config migrates once on first read, then the plaintext field is removed from disk.** The migration prints one line to stderr and emits `_migration` in JSON output paths (§1.8). Re-running the CLI after migration finds no plaintext fields to migrate. Conflicts between plaintext and existing keyring values fail loudly per §1.8, never resolve silently. The migration test invokes the real CLI entrypoint on the migrating invocation and asserts the required migration signal is emitted on the relevant output path: stderr for human output and `_migration` for JSON output. At least one test covers migration followed by a non-zero command exit; the migration signal must still be emitted before process exit.
 7. **The standard's contracts hold identically on macOS, Windows, and Linux.** Where the Linux file backend is in use, `config show` says so. A locked Linux Secret Service fails closed (§1.4); the CLI never silently downgrades a working desktop install to the file backend.
-8. **No secret material appears in any output the CLI emits** (§1.12), except the value a command prints because its caller passed the flag for it (§1.13).
+8. **No secret material appears in any output the CLI emits** (§1.12), except a value the caller asked for, by its flag or through a passthrough (§1.13).
 9. **`set-credential` accepts only allowed keys via stdin or env, never via flag value.** Disallowed keys fail loudly (§1.5.2).
 10. **The bundle key set conforms to the CLI's Part 2 section.** Every secret key the CLI can write, migrate, resolve, show, or clear under the active `credential_ref` is listed in that CLI's §2.x section, with required/optional status. Tests enumerate the active bundle after `init`, `set-credential`, migration, and clear flows and assert exact equality with the keys expected for that scenario. No unlisted key may appear.
 11. **No intra-credential shadowing exists unless explicitly sanctioned.** A logical access credential resolves from one key. If a CLI's §2.x section explicitly permits multiple keys for the same logical credential, tests cover every write target and every higher-precedence key that could shadow it: after ingress or migration, normal resolution returns the value just written, and lower-precedence writes clear or update any higher-precedence keys that would otherwise shadow them.
@@ -409,8 +409,8 @@ a value printed once has to be rotated.
 6. **An error never quotes a secret.** Several libraries quote their input: a
    failed Playwright `Fill` puts the typed value in its call log, `url.Parse` and
    `*url.Error` quote the URL, and a decode error that includes the response body
-   includes the token in it. Remove the value with `credstore.Redactor`, or replace
-   the error with fixed text.
+   includes the token in it. Replace such an error with fixed text, or, where
+   the value is quoted exactly as given, remove it with `credstore.Redactor`.
 7. **Each such command has a test** that stubs the provider with a distinctive
    value and finds it in neither stdout nor stderr by default.
 

@@ -15,6 +15,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/spf13/pflag"
 )
@@ -44,6 +45,7 @@ var (
 	ErrManyDestinations     = errors.New("pass only one of --to-file, --to-command and --reveal")
 	ErrOverwriteWithoutFile = errors.New("--overwrite goes with --to-file")
 	ErrExists               = errors.New("file exists; pass --overwrite to replace it")
+	ErrEmpty                = errors.New("--to-file and --to-command need a value")
 	ErrIsDirectory          = errors.New("--to-file names a directory")
 )
 
@@ -55,31 +57,19 @@ type Sink struct {
 	Overwrite bool
 	// Command is a shell command line.
 	Command string
+
+	flags *pflag.FlagSet
 }
 
 // AddFlags registers --reveal, --to-file, --overwrite and --to-command.
 // what names the value in their help, such as "the access token".
 func AddFlags(fs *pflag.FlagSet, s *Sink, what string) {
+	s.flags = fs
 	fs.BoolVar(&s.Reveal, "reveal", false, "Print "+what+"; it stays in terminal history, CI logs and agent transcripts")
-	fs.Var((*destination)(&s.File), "to-file", "Write "+what+" to this path, created with mode 0600, without printing it")
+	fs.StringVar(&s.File, "to-file", "", "Write "+what+" to this path, created with mode 0600, without printing it")
 	fs.BoolVar(&s.Overwrite, "overwrite", false, "Let --to-file replace an existing file")
-	fs.Var((*destination)(&s.Command), "to-command", "Run this shell command with "+what+" on its stdin, without printing it")
+	fs.StringVar(&s.Command, "to-command", "", "Run this shell command with "+what+" on its stdin, without printing it")
 }
-
-// destination refuses an empty value, which is what an unset shell variable
-// passes: taken as no destination, the command would mask the value and succeed.
-type destination string
-
-func (d *destination) Set(value string) error {
-	if value == "" {
-		return errors.New("it is empty")
-	}
-	*d = destination(value)
-	return nil
-}
-
-func (d *destination) String() string { return string(*d) }
-func (d *destination) Type() string   { return "string" }
 
 // Delivers reports whether the caller named a file or a command.
 func (s Sink) Delivers() bool { return s.File != "" || s.Command != "" }
@@ -94,6 +84,8 @@ func (s Sink) Check() error {
 		}
 	}
 	switch {
+	case s.given("to-file") && s.File == "", s.given("to-command") && s.Command == "":
+		return ErrEmpty
 	case named > 1:
 		return ErrManyDestinations
 	case s.Overwrite && s.File == "":
@@ -112,6 +104,11 @@ func (s Sink) Require() error {
 	}
 	return s.Check()
 }
+
+// given reports whether the caller passed the flag. An unset shell variable
+// passes it with an empty value, which must not read as no destination: the
+// command would mask the value and succeed.
+func (s Sink) given(flag string) bool { return s.flags != nil && s.flags.Changed(flag) }
 
 func checkFile(path string, overwrite bool) error {
 	info, err := os.Lstat(path)
@@ -140,12 +137,20 @@ func (s Sink) Deliver(ctx context.Context, value []byte, stdout, stderr io.Write
 		return "", err
 	}
 	switch {
-	case s.File != "" && s.Overwrite:
-		return "wrote it to " + s.File, replaceFile(s.File, value)
-	case s.File != "":
-		return "wrote it to " + s.File, createFile(s.File, value)
 	case s.Command != "":
-		return "sent it to the --to-command command", runCommand(ctx, s.Command, value, stdout, stderr)
+		if err := runCommand(ctx, s.Command, value, stdout, stderr); err != nil {
+			return "", err
+		}
+		return "sent it to the --to-command command", nil
+	case s.File != "":
+		write := createFile
+		if s.Overwrite {
+			write = replaceFile
+		}
+		if err := write(s.File, value); err != nil {
+			return "", err
+		}
+		return "wrote it to " + s.File, nil
 	}
 	return "", errors.New("no file or command to deliver the secret to")
 }
@@ -183,6 +188,8 @@ func createFile(path string, value []byte) error {
 
 func runCommand(ctx context.Context, command string, value []byte, stdout, stderr io.Writer) error {
 	cmd := shellCommand(ctx, command)
+	// Canceling kills the shell; a child of it can still hold the output open.
+	cmd.WaitDelay = time.Second
 	cmd.Stdin = bytes.NewReader(value)
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr

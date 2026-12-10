@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/pflag"
 )
@@ -77,15 +78,27 @@ func TestAddFlagsFillsTheSink(t *testing.T) {
 	if err := flags.Parse([]string{"--to-file", "f", "--overwrite"}); err != nil {
 		t.Fatal(err)
 	}
-	if want := (Sink{File: "f", Overwrite: true}); s != want {
-		t.Fatalf("sink = %+v, want %+v", s, want)
+	if s.File != "f" || !s.Overwrite || s.Reveal || s.Command != "" {
+		t.Fatalf("sink = %+v", s)
 	}
 	if usage := flags.Lookup("reveal").Usage; !strings.Contains(usage, "the token") {
 		t.Fatalf("--reveal help does not name the value: %q", usage)
 	}
+}
+
+func TestCheckRefusesAnEmptyDestination(t *testing.T) {
 	for _, flag := range []string{"--to-file", "--to-command"} {
-		if err := flags.Parse([]string{flag, ""}); err == nil {
-			t.Errorf("%s took an empty value", flag)
+		var s Sink
+		flags := pflag.NewFlagSet("x", pflag.ContinueOnError)
+		AddFlags(flags, &s, "the token")
+		if err := s.Check(); err != nil {
+			t.Fatalf("no flag: %v", err)
+		}
+		if err := flags.Parse([]string{flag, ""}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Check(); !errors.Is(err, ErrEmpty) {
+			t.Errorf("%s with an empty value: %v", flag, err)
 		}
 	}
 }
@@ -143,7 +156,11 @@ func TestDeliverToCommandUsesItsStdin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := os.ReadFile(got); !strings.Contains(string(b), value) { //nolint:gosec // a path the test made
+	b, _ := os.ReadFile(got)       //nolint:gosec // a path the test made
+	if runtime.GOOS == "windows" { // more ends its output with a newline
+		b = bytes.TrimSpace(b)
+	}
+	if string(b) != value {
 		t.Fatalf("command read %q", b)
 	}
 	if !strings.Contains(stdout, wantOut) || !strings.Contains(stderr, "note") {
@@ -153,12 +170,28 @@ func TestDeliverToCommandUsesItsStdin(t *testing.T) {
 }
 
 func TestDeliverCommandFailureKeepsTheExitStatus(t *testing.T) {
-	_, _, _, err := deliver(t, Sink{Command: "exit 7"})
+	_, _, said, err := deliver(t, Sink{Command: "exit 7"})
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) || exit.ExitCode() != 7 {
 		t.Fatalf("err = %v, want exit status 7", err)
 	}
+	if said != "" {
+		t.Fatalf("a failed delivery said %q", said)
+	}
 	assertNoValue(t, err.Error())
+}
+
+func TestDeliverStopsWhenCanceled(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses sh")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := (Sink{Command: "sleep 30; true"}).Deliver(ctx, []byte(value), &bytes.Buffer{}, &bytes.Buffer{})
+	if err == nil || time.Since(start) > 10*time.Second {
+		t.Fatalf("returned %v after %v", err, time.Since(start))
+	}
 }
 
 func TestDeliverNeedsAFileOrACommand(t *testing.T) {
