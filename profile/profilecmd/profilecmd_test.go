@@ -2,6 +2,9 @@ package profilecmd
 
 import (
 	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -10,112 +13,189 @@ import (
 	"github.com/open-cli-collective/cli-common/profile"
 )
 
-type host struct{ set profile.Set[profile.Record] }
+type rec struct {
+	profile.Record `yaml:",inline"`
+}
 
-func (h *host) Bin() string             { return "ex" }
+type host struct {
+	set     profile.Set[rec, *rec]
+	removed []string
+}
+
 func (h *host) List() ([]string, error) { return h.set.Names(), nil }
 func (h *host) Add(n string) error      { return h.set.Add(n) }
 func (h *host) Rename(f, t string) error {
-	return profile.RenameKeepingCredentials(h.set, f, t, "ex",
-		func(r profile.Record) profile.Record { return r },
-		func(r *profile.Record, x profile.Record) { *r = x })
+	return h.set.Rename(f, t, "ex")
 }
-func (h *host) Remove(n string) error { return h.set.Remove(n, "ex") }
+func (h *host) Remove(n string) error {
+	seg, err := h.set.Remove(n, "ex")
+	h.removed = append(h.removed, seg)
+	return err
+}
 
-// tree builds a root with an account command, a local one, and profiles.
-func tree(h *host) (*cobra.Command, *string) {
+func newHost(names ...string) *host {
+	h := &host{set: profile.Set[rec, *rec]{}}
+	for _, n := range names {
+		h.set[n] = rec{}
+	}
+	return h
+}
+
+// tree builds a root with an account command, a nested `mail info`, a
+// local command, a version command, and profiles.
+func tree(h *host, env map[string]string) (*cobra.Command, *string) {
 	acted := new(string)
 	root := &cobra.Command{Use: "ex", SilenceUsage: true, SilenceErrors: true}
-	Register(root)
 	root.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
-		p, err := Check(cmd, "ex", h.List, "EX_TEST_RETIRED_REF")
+		p, err := Check(cmd, Options{
+			Bin:        "ex",
+			Configured: h.List,
+			RetiredEnv: []string{"EX_CREDENTIAL_REF"},
+			Getenv:     func(k string) string { return env[k] },
+		})
 		*acted = p
 		return err
 	}
-	mail := &cobra.Command{Use: "mail", RunE: func(*cobra.Command, []string) error { return nil }}
-	local := NoProfile(&cobra.Command{Use: "cache-path", RunE: func(*cobra.Command, []string) error { return nil }})
-	version := &cobra.Command{Use: "version", RunE: func(*cobra.Command, []string) error { return nil }}
-	root.AddCommand(mail, local, version, New(h))
+	run := func(*cobra.Command, []string) error { return nil }
+	mail := &cobra.Command{Use: "mail", RunE: run}
+	mail.AddCommand(&cobra.Command{Use: "info", RunE: run})
+	local := NoProfile(&cobra.Command{Use: "cache-path", RunE: run})
+	version := &cobra.Command{Use: "version", RunE: run}
+	root.AddCommand(mail, local, version)
+	Attach(root, "ex", h)
 	return root, acted
 }
 
-func run(root *cobra.Command, args ...string) (string, error) {
-	var out bytes.Buffer
+func run(root *cobra.Command, stdin string, args ...string) (string, string, error) {
+	var out, errOut bytes.Buffer
 	root.SetOut(&out)
-	root.SetErr(&out)
+	root.SetErr(&errOut)
+	root.SetIn(strings.NewReader(stdin))
 	root.SetArgs(args)
 	err := root.Execute()
-	return out.String(), err
+	return out.String(), errOut.String(), err
 }
 
 func TestAccountCommandNeedsProfile(t *testing.T) {
-	h := &host{set: profile.Set[profile.Record]{"work": {}, "home": {}}}
-	root, _ := tree(h)
-	_, err := run(root, "mail")
+	h := newHost("work", "home")
+	root, _ := tree(h, nil)
+	_, _, err := run(root, "", "mail")
 	if err == nil || !strings.Contains(err.Error(), "profiles: home, work") {
 		t.Fatalf("got %v", err)
 	}
-	root, acted := tree(h)
-	if _, err := run(root, "mail", "--profile", "work"); err != nil || *acted != "work" {
+	root, acted := tree(h, nil)
+	if _, _, err := run(root, "", "mail", "--profile", "work"); err != nil || *acted != "work" {
 		t.Fatalf("got %q %v", *acted, err)
 	}
-	root, _ = tree(h)
-	if _, err := run(root, "--profile", "nope", "mail"); err == nil {
+	root, _ = tree(h, nil)
+	if _, _, err := run(root, "", "--profile", "nope", "mail"); err == nil {
 		t.Fatal("unknown accepted")
 	}
 }
 
+func TestANestedCommandNamedLikeAnExemptOneStillNeedsAProfile(t *testing.T) {
+	root, _ := tree(newHost("work"), nil)
+	if _, _, err := run(root, "", "mail", "info"); err == nil {
+		t.Fatal("`mail info` ran without --profile")
+	}
+}
+
 func TestExemptCommandsRunWithoutProfile(t *testing.T) {
-	h := &host{set: profile.Set[profile.Record]{"work": {}}}
 	for _, args := range [][]string{{"cache-path"}, {"version"}, {"profiles", "list"}, {"help"}} {
-		root, _ := tree(h)
-		if _, err := run(root, args...); err != nil {
+		root, _ := tree(newHost("work"), nil)
+		if _, _, err := run(root, "", args...); err != nil {
 			t.Errorf("%v: %v", args, err)
 		}
 	}
 }
 
 func TestRetiredEnvFailsNamingItself(t *testing.T) {
-	t.Setenv("EX_TEST_RETIRED_REF", "ex/work")
-	h := &host{set: profile.Set[profile.Record]{"work": {}}}
-	root, _ := tree(h)
-	_, err := run(root, "mail")
-	if err == nil || !strings.Contains(err.Error(), "EX_TEST_RETIRED_REF is no longer read") {
+	root, _ := tree(newHost("work"), map[string]string{"EX_CREDENTIAL_REF": "ex/work"})
+	_, _, err := run(root, "", "mail")
+	if err == nil || !strings.Contains(err.Error(), "EX_CREDENTIAL_REF is no longer read") {
 		t.Fatalf("got %v", err)
 	}
 }
 
-func TestProfilesSubcommands(t *testing.T) {
-	h := &host{set: profile.Set[profile.Record]{"default": {}}}
-	root, _ := tree(h)
-	if _, err := run(root, "profiles", "add", "home"); err != nil {
+func TestProfilesAddRenameList(t *testing.T) {
+	h := newHost("default")
+	root, _ := tree(h, nil)
+	if _, _, err := run(root, "", "profiles", "add", "home"); err != nil {
 		t.Fatal(err)
 	}
-	root, _ = tree(h)
-	if _, err := run(root, "profiles", "rename", "default", "owner1"); err != nil {
+	root, _ = tree(h, nil)
+	if _, _, err := run(root, "", "profiles", "rename", "default", "owner1"); err != nil {
 		t.Fatal(err)
 	}
-	if h.set["owner1"].CredentialSegment("owner1") != "default" {
-		t.Fatal("rename moved the credential segment")
+	if got, _ := h.set.Segment("owner1", "ex"); got != "default" {
+		t.Fatalf("rename moved the credential segment to %q", got)
 	}
-	root, _ = tree(h)
-	out, err := run(root, "profiles", "list", "--json")
+	root, _ = tree(h, nil)
+	out, _, err := run(root, "", "profiles", "list", "--json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `"schema": "profile-list/v1"`
-	if !strings.Contains(out, want) || !strings.Contains(out, `"name": "owner1"`) {
+	if !strings.Contains(out, `"schema": "profile-list/v1"`) || !strings.Contains(out, `"name": "owner1"`) {
 		t.Fatalf("list: %s", out)
 	}
-	root, _ = tree(h)
-	if _, err := run(root, "profiles", "rm", "home", "--force"); err != nil {
+	root, _ = tree(h, nil)
+	out, errOut, err := run(root, "", "profiles", "list")
+	if err != nil || out != "home\nowner1\n" || errOut != "" {
+		t.Fatalf("text list: %q %q %v", out, errOut, err)
+	}
+	root, _ = tree(newHost(), nil)
+	out, errOut, _ = run(root, "", "profiles", "list")
+	if out != "" || !strings.Contains(errOut, "ex profiles add <name>") {
+		t.Fatalf("empty list: %q %q", out, errOut)
+	}
+}
+
+func TestAGlobalJSONFlagIsTheOneTheListReads(t *testing.T) {
+	h := newHost("work")
+	root := &cobra.Command{Use: "ex", SilenceUsage: true, SilenceErrors: true}
+	root.PersistentFlags().Bool("json", false, "global")
+	Attach(root, "ex", h)
+	out, _, err := run(root, "", "--json", "profiles", "list")
+	if err != nil || !strings.Contains(out, "profile-list/v1") {
+		t.Fatalf("%q %v", out, err)
+	}
+}
+
+func TestRemoveAsksAndOnlyYesRemoves(t *testing.T) {
+	for _, tc := range []struct {
+		answer  string
+		removed bool
+	}{{"n\n", false}, {"\n", false}, {"", false}, {"nope\n", false}, {"y\n", true}, {"YES\n", true}} {
+		h := newHost("work", "home")
+		root, _ := tree(h, nil)
+		_, _, err := run(root, tc.answer, "profiles", "rm", "work")
+		_, still := h.set["work"]
+		if tc.removed {
+			if err != nil || still || len(h.removed) != 1 || h.removed[0] != "work" {
+				t.Errorf("%q: err %v still %v removed %v", tc.answer, err, still, h.removed)
+			}
+			continue
+		}
+		var c *profile.CancelledError
+		if !errors.As(err, &c) || c.ExitCode() != 1 || !still || len(h.removed) != 0 {
+			t.Errorf("%q: err %v still %v removed %v", tc.answer, err, still, h.removed)
+		}
+	}
+	h := newHost("work")
+	root, _ := tree(h, nil)
+	if _, _, err := run(root, "", "profiles", "rm", "nobody", "--force"); err == nil {
+		t.Fatal("unknown removed")
+	}
+}
+
+func TestConfirmRefusesAStdinThatIsNotATerminal(t *testing.T) {
+	f, err := os.Create(filepath.Join(t.TempDir(), "stdin"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := h.set["home"]; ok {
-		t.Fatal("not removed")
-	}
-	root, _ = tree(h)
-	if _, err := run(root, "profiles", "rm", "nobody", "--force"); err == nil {
-		t.Fatal("unknown removed")
+	defer func() { _ = f.Close() }()
+	ok, err := Confirm(f, &bytes.Buffer{}, "sure?")
+	if ok || err == nil || !strings.Contains(err.Error(), "--force") {
+		t.Fatalf("%v %v", ok, err)
 	}
 }

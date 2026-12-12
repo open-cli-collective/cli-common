@@ -80,6 +80,18 @@ var ErrProfile = errors.New("profile")
 // Is makes errors.Is(err, ErrProfile) true for a UsageError.
 func (e *UsageError) Is(target error) bool { return target == ErrProfile }
 
+// CancelledError is a destructive profile command the person declined:
+// nothing was changed. Exit 1 (a generic failure, not a usage mistake).
+type CancelledError struct{ What string }
+
+func (e *CancelledError) Error() string { return e.What + ": cancelled, nothing changed" }
+
+// ExitCode is 1.
+func (e *CancelledError) ExitCode() int { return 1 }
+
+// Is makes errors.Is(err, ErrProfile) true for a CancelledError.
+func (e *CancelledError) Is(target error) bool { return target == ErrProfile }
+
 // Require returns the profile a command acts on: given (the --profile
 // value), which must name one of configured. Nothing else is consulted. An
 // empty given is missing: the error says the command needs --profile, that
@@ -127,14 +139,17 @@ func Unknown(name string, configured []string, bin string) error {
 }
 
 // RefuseRetiredEnv fails when one of vars (a retired selector such as
-// <SERVICE>_CREDENTIAL_REF or <SERVICE>_PROFILE) is set and --profile was
-// not given, naming the variable, so a script that relied on it learns why
-// at once instead of acting on nothing. The variable's value is never used.
+// <SERVICE>_CREDENTIAL_REF or <SERVICE>_PROFILE) is set in the process
+// environment and --profile was not given, naming the variable, so a script
+// that relied on it learns why at once instead of acting on nothing. The
+// variable's value is never used.
 func RefuseRetiredEnv(given string, vars ...string) error {
-	return refuseRetiredEnv(given, os.Getenv, vars...)
+	return RefuseRetiredEnvFunc(given, os.Getenv, vars...)
 }
 
-func refuseRetiredEnv(given string, getenv func(string) string, vars ...string) error {
+// RefuseRetiredEnvFunc is RefuseRetiredEnv reading the environment through
+// getenv, for a caller (or a test) that supplies its own.
+func RefuseRetiredEnvFunc(given string, getenv func(string) string, vars ...string) error {
 	if given != "" {
 		return nil
 	}

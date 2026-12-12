@@ -19,8 +19,8 @@ profile** in [`repo-layout.md`](repo-layout.md) §2.1.
 | `statedir` | config/cache/data path resolver — [`working-with-state.md`](working-with-state.md) §6a |
 | `statedirtest` | hermetic test helper (8-var env override) — [`working-with-state.md`](working-with-state.md) §3.1 / §5.3 |
 | `secretout` | a secret value in a command's output: placeholder, `--reveal`/`--to-file`/`--to-command` — [`working-with-secrets.md`](working-with-secrets.md) §1.13 |
-| `profile` | the required `--profile` rule: names, `Require`, retired-selector refusal, profile sets and renames that keep keyring names — [`scriptability.md`](scriptability.md) §6 |
-| `profile/profilecmd` | the rule in a cobra tree: persistent `--profile`, the `Check` guard, `NoProfile`, the `profiles` command — [`scriptability.md`](scriptability.md) §6 |
+| `profile` | the required `--profile` rule: names, `Require`, retired-selector refusal, profile sets whose renames keep keyring names and whose credential segments never collide — [`scriptability.md`](scriptability.md) §6 |
+| `profile/profilecmd` | the rule in a cobra tree: `Attach` (persistent `--profile` and the `profiles` command), the `Check` guard, `NoProfile` — [`scriptability.md`](scriptability.md) §6 |
 | `cache` | tier-1 cache core: envelope, atomic write, freshness — [`working-with-state.md`](working-with-state.md) §6b |
 
 ## Build / test

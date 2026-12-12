@@ -116,6 +116,8 @@ Format: `<service>/<profile>`. For example:
 
 The `service` segment is the keychain service name. The `profile` segment is an opaque identifier scoped to that service; the CLI does not parse it.
 
+**Which profile a command uses is not this field's job.** Since 2026-12-11 (`scriptability.md` §6) every command that touches an account names its profile with `--profile <name>`, and the ref is `<service>/<segment>`, where the segment is the profile's name or, after a rename, the `credential_profile` its config entry records. A top-level `credential_ref` in a config, the `<service>/default` fallback and `<SERVICE>_CREDENTIAL_REF`, where this document and the per-CLI notes below still describe them, pick nothing: a CLI reads them only to migrate an existing default into a named profile.
+
 Within a bundle, individual secrets are addressed by well-known keys defined per CLI:
 - `atlassian-cli/default` → keys: `api_token`
 - `slack-chat-api/work-account` → keys: `bot_token`, `user_token`
@@ -711,6 +713,4 @@ This section originally posed sequencing as a choice between two options, recomm
 
 ## §2.7 Open questions
 
-Decisions captured above (per-service env vars; `account_id` and `region` moved to nrq's config file; slck workspace stored in config; multi-tenancy out of scope; gro OAuth client JSON treated as deployment material in a plain file; `_migration` JSON shape pinned in §1.8). One item remains:
-
-1. **Profile selection / multi-tenant UX.** Settled 2026-12-11 by `scriptability.md` §6: `--profile <name>` on every command that touches an account, required, with no default, no current profile and no `<SERVICE>_PROFILE` / `<SERVICE>_CREDENTIAL_REF` or config fallback; implemented by `cli-common/profile`.
+Decisions captured above (per-service env vars; `account_id` and `region` moved to nrq's config file; slck workspace stored in config; gro OAuth client JSON treated as deployment material in a plain file; `_migration` JSON shape pinned in §1.8). No open questions remain. Profile selection, the last one, was settled on 2026-12-11 by `scriptability.md` §6: `--profile <name>` on every command that touches an account, required, with no default, no current profile and no `<SERVICE>_PROFILE` / `<SERVICE>_CREDENTIAL_REF` or config fallback; implemented by `cli-common/profile`.

@@ -52,14 +52,14 @@ func TestRequireNamed(t *testing.T) {
 func TestRetiredEnvIsRefusedByNameAndNeverRead(t *testing.T) {
 	env := map[string]string{"EX_CREDENTIAL_REF": "ex/work"}
 	get := func(k string) string { return env[k] }
-	err := refuseRetiredEnv("", get, "EX_PROFILE", "EX_CREDENTIAL_REF")
+	err := RefuseRetiredEnvFunc("", get, "EX_PROFILE", "EX_CREDENTIAL_REF")
 	if err == nil || !strings.Contains(err.Error(), "EX_CREDENTIAL_REF is no longer read") {
 		t.Fatalf("got %v", err)
 	}
-	if err := refuseRetiredEnv("work", get, "EX_CREDENTIAL_REF"); err != nil {
+	if err := RefuseRetiredEnvFunc("work", get, "EX_CREDENTIAL_REF"); err != nil {
 		t.Fatalf("flag given: %v", err)
 	}
-	if err := refuseRetiredEnv("", get, "EX_PROFILE"); err != nil {
+	if err := RefuseRetiredEnvFunc("", get, "EX_PROFILE"); err != nil {
 		t.Fatalf("unset: %v", err)
 	}
 }
@@ -69,42 +69,72 @@ type rec struct {
 	Other  string
 }
 
-func TestRenameKeepsCredentialSegment(t *testing.T) {
-	s := Set[rec]{"default": {Other: "x"}, "work": {}}
-	get := func(r rec) Record { return r.Record }
-	set := func(r *rec, x Record) { r.Record = x }
-	if err := RenameKeepingCredentials(s, "default", "owner1", "ex", get, set); err != nil {
+type recs = Set[rec, *rec]
+
+func seg(t *testing.T, s recs, name string) string {
+	t.Helper()
+	got, err := s.Segment(name, "ex")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if got := s["owner1"].CredentialSegment("owner1"); got != "default" {
+	return got
+}
+
+func TestRenameKeepsTheCredentialSegment(t *testing.T) {
+	s := recs{"default": {Other: "x"}, "work": {}}
+	if err := s.Rename("default", "owner1", "ex"); err != nil {
+		t.Fatal(err)
+	}
+	if got := seg(t, s, "owner1"); got != "default" {
 		t.Fatalf("segment %q", got)
 	}
 	if s["owner1"].Other != "x" {
 		t.Fatal("settings lost")
 	}
 	// Renaming again keeps the original segment; renaming back clears it.
-	if err := RenameKeepingCredentials(s, "owner1", "owner", "ex", get, set); err != nil {
+	if err := s.Rename("owner1", "owner", "ex"); err != nil {
 		t.Fatal(err)
 	}
-	if got := s["owner"].CredentialSegment("owner"); got != "default" {
+	if got := seg(t, s, "owner"); got != "default" {
 		t.Fatalf("segment %q", got)
 	}
-	if err := RenameKeepingCredentials(s, "owner", "default", "ex", get, set); err != nil {
+	if err := s.Rename("owner", "default", "ex"); err != nil {
 		t.Fatal(err)
 	}
 	if s["default"].CredentialProfile != "" {
 		t.Fatal("segment not cleared")
 	}
-	if err := RenameKeepingCredentials(s, "default", "work", "ex", get, set); err == nil {
+	if err := s.Rename("default", "work", "ex"); err == nil {
 		t.Fatal("clash accepted")
 	}
-	if err := RenameKeepingCredentials(s, "nobody", "x", "ex", get, set); err == nil {
+	if err := s.Rename("nobody", "x", "ex"); err == nil {
 		t.Fatal("unknown accepted")
 	}
 }
 
+func TestNoTwoProfilesShareACredentialSegment(t *testing.T) {
+	s := recs{"work": {}, "home": {}}
+	if err := s.Rename("work", "job", "ex"); err != nil {
+		t.Fatal(err)
+	}
+	// `work` is free as a name, but `job`'s credentials live under it.
+	if err := s.Add("work"); err == nil {
+		t.Fatal("add over a renamed profile's segment accepted")
+	}
+	if err := s.Rename("home", "work", "ex"); err == nil {
+		t.Fatal("rename onto a renamed profile's segment accepted")
+	}
+	got, err := s.Remove("job", "ex")
+	if err != nil || got != "work" {
+		t.Fatalf("remove returned segment %q, %v; want the credential segment", got, err)
+	}
+	if err := s.Add("work"); err != nil {
+		t.Fatalf("segment freed by the remove: %v", err)
+	}
+}
+
 func TestSetAddRemove(t *testing.T) {
-	s := Set[rec]{}
+	s := recs{}
 	if err := s.Add("a"); err != nil {
 		t.Fatal(err)
 	}
@@ -114,10 +144,10 @@ func TestSetAddRemove(t *testing.T) {
 	if err := s.Add(""); err == nil {
 		t.Fatal("empty accepted")
 	}
-	if err := s.Remove("a", "ex"); err != nil {
-		t.Fatal(err)
+	if got, err := s.Remove("a", "ex"); err != nil || got != "a" {
+		t.Fatalf("%q %v", got, err)
 	}
-	if err := s.Remove("a", "ex"); err == nil {
+	if _, err := s.Remove("a", "ex"); err == nil {
 		t.Fatal("missing remove accepted")
 	}
 }

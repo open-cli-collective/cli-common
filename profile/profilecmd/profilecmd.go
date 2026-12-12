@@ -1,24 +1,27 @@
 // Package profilecmd wires the required-profile rule (package profile) into
 // a cobra command tree:
 //
-//   - Register adds the persistent --profile flag to the root.
+//   - Attach adds the persistent --profile flag and the `profiles` command
+//     to the root (or Register and New separately).
 //   - Check, called first in the root's PersistentPreRunE, refuses every
 //     command that touches an account when --profile is missing or unknown,
-//     before any keyring or network work. Commands that touch no account are
-//     exempt: help, completion, version, info, self-update, the `profiles`
-//     tree, and any command marked with NoProfile.
-//   - New builds `profiles list|add|rename|remove` over a CLI's Host.
+//     before any keyring or network work. Exempt, by name, are only the
+//     root's own help, completion, version, info, self-update and profiles
+//     commands; anything deeper (a `mail info`, a `channel info`) needs a
+//     profile unless marked with NoProfile.
 //
-// The guard is on by default for every command a CLI adds: forgetting to
-// mark a command fails closed (it asks for --profile), never open.
+// The guard is on for every command a CLI adds: forgetting to mark a
+// command fails closed (it asks for --profile), never open.
 package profilecmd
 
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -29,11 +32,10 @@ import (
 // Annotation is the cobra annotation key NoProfile sets.
 const Annotation = "cli-common/profile"
 
-// annotationNone marks a command (and its subtree) as touching no account.
 const annotationNone = "none"
 
-// exemptNames are commands that never touch an account, wherever they sit.
-var exemptNames = map[string]bool{
+// rootExempt are the root's direct children that never touch an account.
+var rootExempt = map[string]bool{
 	"help":             true,
 	"completion":       true,
 	"__complete":       true,
@@ -45,7 +47,7 @@ var exemptNames = map[string]bool{
 }
 
 // NoProfile marks cmd and everything under it as touching no account (a
-// local cache read, a docs command), so Check lets it run without
+// local cache path, a docs command), so Check lets it run without
 // --profile. Returns cmd for chaining.
 func NoProfile(cmd *cobra.Command) *cobra.Command {
 	if cmd.Annotations == nil {
@@ -63,17 +65,18 @@ func Register(root *cobra.Command) {
 	root.PersistentFlags().String(profile.FlagName, "", profile.FlagUsage())
 }
 
-// Exempt reports whether cmd touches no account.
+// Exempt reports whether cmd touches no account: it or an ancestor is
+// marked NoProfile, or it sits under one of the root's own exempt commands,
+// or it is the bare root with nothing to run (it prints help).
 func Exempt(cmd *cobra.Command) bool {
 	for c := cmd; c != nil; c = c.Parent() {
 		if c.Annotations[Annotation] == annotationNone {
 			return true
 		}
-		if c.HasParent() && exemptNames[c.Name()] {
+		if c.HasParent() && !c.Parent().HasParent() && rootExempt[c.Name()] {
 			return true
 		}
 	}
-	// The bare root with nothing to run prints help.
 	return !cmd.HasParent() && cmd.Run == nil && cmd.RunE == nil
 }
 
@@ -85,40 +88,63 @@ func Given(cmd *cobra.Command) string {
 	return ""
 }
 
+// Options is what Check needs from the CLI.
+type Options struct {
+	// Bin is the binary's name, for messages.
+	Bin string
+	// Configured lists the configured profile names. It is called only for a
+	// command that needs a profile, and must read no keyring item.
+	Configured func() ([]string, error)
+	// RetiredEnv names environment variables that used to select a profile
+	// (<SERVICE>_CREDENTIAL_REF, <SERVICE>_PROFILE). Set without --profile
+	// they fail naming themselves; their values are never read.
+	RetiredEnv []string
+	// Getenv reads the environment; nil is os.Getenv.
+	Getenv func(string) string
+}
+
 // Check is the guard. It returns the profile cmd acts on, or "" for an
-// exempt command. configured lists the configured profile names; it is
-// called only for a command that needs one, and must read no keyring item.
-// retiredEnv names environment variables that used to select a profile
-// (<SERVICE>_CREDENTIAL_REF, <SERVICE>_PROFILE): set without --profile, they
-// fail naming themselves, and are never read for a value.
-func Check(cmd *cobra.Command, bin string, configured func() ([]string, error), retiredEnv ...string) (string, error) {
+// exempt command.
+func Check(cmd *cobra.Command, opts Options) (string, error) {
 	if Exempt(cmd) {
 		return "", nil
 	}
 	given := Given(cmd)
-	if err := profile.RefuseRetiredEnv(given, retiredEnv...); err != nil {
+	getenv := opts.Getenv
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	if err := profile.RefuseRetiredEnvFunc(given, getenv, opts.RetiredEnv...); err != nil {
 		return "", err
 	}
-	names, err := configured()
+	if opts.Configured == nil {
+		return "", errors.New("profilecmd.Check: Options.Configured is nil")
+	}
+	names, err := opts.Configured()
 	if err != nil {
 		return "", err
 	}
-	return profile.Require(given, names, bin)
+	return profile.Require(given, names, opts.Bin)
 }
 
-// Host is what a CLI provides to the `profiles` command.
-type Host interface {
-	// Bin is the binary's name, for messages.
-	Bin() string
-	// List returns the configured profile names. It reads no keyring item.
+// Lister reads the configured profile names, reading no keyring item.
+type Lister interface {
 	List() ([]string, error)
+}
+
+// Host is what a CLI provides to the `profiles` command. A CLI whose config
+// holds a profile.Set implements Add, Rename and Remove with the Set's own
+// methods, which keep every profile's credential segment its own.
+type Host interface {
+	Lister
 	// Add records a new profile in config.
 	Add(name string) error
-	// Rename renames a profile in config. Its credentials stay under their
-	// keyring names (profile.RenameKeepingCredentials), so nothing asks for
-	// a new grant.
+	// Rename renames a profile in config; its credentials stay under their
+	// keyring names (profile.Set.Rename).
 	Rename(from, to string) error
-	// Remove deletes the profile's credentials, then its config entry.
+	// Remove deletes the profile's credentials under its credential segment
+	// (profile.Set.Remove returns it; never the bare name), then its config
+	// entry.
 	Remove(name string) error
 }
 
@@ -134,22 +160,38 @@ type Entry struct {
 	Name string `json:"name"`
 }
 
-// NewList builds the profile-list/v1 document from names (sorted here).
+// NewList builds the profile-list/v1 document from names, sorted.
 func NewList(names []string) List {
-	set := profile.Set[struct{}]{}
-	for _, n := range names {
-		set[n] = struct{}{}
-	}
+	sorted := append([]string(nil), names...)
+	sortStrings(sorted)
 	l := List{Schema: "profile-list/v1", Profiles: []Entry{}}
-	for _, n := range set.Names() {
+	for _, n := range sorted {
 		l.Profiles = append(l.Profiles, Entry{Name: n})
 	}
 	return l
 }
 
-// New builds the `profiles` command over host.
-func New(host Host) *cobra.Command {
-	bin := host.Bin()
+// Attach registers --profile on root and adds the `profiles` command. The
+// list's --json is root's own persistent --json when it has one, else a
+// flag of the list's own.
+func Attach(root *cobra.Command, bin string, host Host) *cobra.Command {
+	Register(root)
+	cmd := New(bin, host)
+	if root.PersistentFlags().Lookup("json") == nil {
+		for _, c := range cmd.Commands() {
+			if c.Name() == "list" {
+				c.Flags().Bool("json", false, "Print profile-list/v1 JSON")
+			}
+		}
+	}
+	root.AddCommand(cmd)
+	return cmd
+}
+
+// New builds the `profiles` command over host. Its list reads --json from
+// whatever flag of that name the command sees (Attach adds one when the
+// root has none).
+func New(bin string, host Host) *cobra.Command {
 	root := &cobra.Command{
 		Use:   "profiles",
 		Short: "List, add, rename and remove profiles (one account each)",
@@ -170,28 +212,24 @@ func New(host Host) *cobra.Command {
 			}
 			doc := NewList(names)
 			out := cmd.OutOrStdout()
-			asJSON := false
-			if f := cmd.Flag("json"); f != nil {
-				asJSON = f.Value.String() == "true"
-			}
+			asJSON, _ := cmd.Flags().GetBool("json")
 			if asJSON {
 				enc := json.NewEncoder(out)
 				enc.SetIndent("", "  ")
 				return enc.Encode(doc)
 			}
 			if len(doc.Profiles) == 0 {
-				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "no profiles; add one with `%s profiles add <name>`\n", bin)
-				return nil
+				_, err := fmt.Fprintf(cmd.ErrOrStderr(), "no profiles; add one with `%s profiles add <name>`\n", bin)
+				return err
 			}
 			for _, e := range doc.Profiles {
-				_, _ = fmt.Fprintln(out, e.Name)
+				if _, err := fmt.Fprintln(out, e.Name); err != nil {
+					return err
+				}
 			}
 			return nil
 		},
 	}
-	// A CLI with a global --json gets it through inheritance; otherwise the
-	// list carries its own.
-	list.Flags().Bool("json", false, "Print profile-list/v1 JSON")
 
 	add := &cobra.Command{
 		Use:   "add <name>",
@@ -204,8 +242,7 @@ func New(host Host) *cobra.Command {
 			if err := host.Add(args[0]); err != nil {
 				return err
 			}
-			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "added profile %q\n", args[0])
-			return nil
+			return note(cmd, "added profile %q\n", args[0])
 		},
 	}
 
@@ -220,8 +257,7 @@ func New(host Host) *cobra.Command {
 			if err := host.Rename(args[0], args[1]); err != nil {
 				return err
 			}
-			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "renamed profile %q to %q\n", args[0], args[1])
-			return nil
+			return note(cmd, "renamed profile %q to %q\n", args[0], args[1])
 		},
 	}
 
@@ -245,20 +281,19 @@ func New(host Host) *cobra.Command {
 				return profile.Unknown(name, names, bin)
 			}
 			if !force {
-				ok, err := confirm(cmd.InOrStdin(), cmd.ErrOrStderr(),
+				ok, err := Confirm(cmd.InOrStdin(), cmd.ErrOrStderr(),
 					fmt.Sprintf("Remove profile %q and its stored credentials?", name))
 				if err != nil {
 					return err
 				}
 				if !ok {
-					return &profile.UsageError{Msg: "cancelled", Remedy: "pass --force to remove without asking"}
+					return &profile.CancelledError{What: fmt.Sprintf("removing profile %q", name)}
 				}
 			}
 			if err := host.Remove(name); err != nil {
 				return err
 			}
-			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "removed profile %q\n", name)
-			return nil
+			return note(cmd, "removed profile %q\n", name)
 		},
 	}
 	remove.Flags().BoolVar(&force, "force", false, "Remove without asking")
@@ -267,9 +302,16 @@ func New(host Host) *cobra.Command {
 	return root
 }
 
-// confirm asks on w and reads one line from r; it refuses when r is not a
-// terminal, so a script never hangs on a prompt nobody answers.
-func confirm(r io.Reader, w io.Writer, prompt string) (bool, error) {
+func note(cmd *cobra.Command, format string, args ...any) error {
+	_, err := fmt.Fprintf(cmd.ErrOrStderr(), format, args...)
+	return err
+}
+
+// Confirm asks prompt on w and reads one line from r: true only for y/yes.
+// A stdin that is not a terminal cannot be asked: that is a usage error
+// naming --force, so a script never hangs on a prompt nobody answers. End
+// of input is a no.
+func Confirm(r io.Reader, w io.Writer, prompt string) (bool, error) {
 	if f, ok := r.(*os.File); ok {
 		if fi, err := f.Stat(); err == nil && fi.Mode()&os.ModeCharDevice == 0 {
 			return false, &profile.UsageError{
@@ -278,11 +320,18 @@ func confirm(r io.Reader, w io.Writer, prompt string) (bool, error) {
 			}
 		}
 	}
-	_, _ = fmt.Fprintf(w, "%s [y/N] ", prompt)
-	line, _ := bufio.NewReader(r).ReadString('\n')
+	if _, err := fmt.Fprintf(w, "%s [y/N] ", prompt); err != nil {
+		return false, err
+	}
+	line, err := bufio.NewReader(r).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return false, fmt.Errorf("reading the answer: %w", err)
+	}
 	switch strings.ToLower(strings.TrimSpace(line)) {
 	case "y", "yes":
 		return true, nil
 	}
 	return false, nil
 }
+
+func sortStrings(s []string) { sort.Strings(s) }
