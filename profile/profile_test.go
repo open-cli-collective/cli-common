@@ -151,3 +151,9 @@ func TestSetAddRemove(t *testing.T) {
 		t.Fatal("missing remove accepted")
 	}
 }
+
+func TestFlagUsageNamesNoValueForPflag(t *testing.T) {
+	if n := strings.Count(FlagUsage(), "`"); n != 2 {
+		t.Fatalf("want one backquoted value name, got %d backquotes: %q", n, FlagUsage())
+	}
+}

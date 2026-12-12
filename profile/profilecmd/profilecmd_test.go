@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/open-cli-collective/cli-common/profile"
 )
@@ -231,5 +232,41 @@ func TestConfirmRefusesAStdinThatIsNotATerminal(t *testing.T) {
 	ok, err := Confirm(f, &bytes.Buffer{}, "sure?")
 	if ok || err == nil || !strings.Contains(err.Error(), "--force") {
 		t.Fatalf("%v %v", ok, err)
+	}
+}
+
+func TestProfileFlagHelpShowsItsValueAsAName(t *testing.T) {
+	root := &cobra.Command{Use: "ex"}
+	Register(root)
+	f := root.PersistentFlags().Lookup("profile")
+	if name, _ := pflag.UnquoteUsage(f); name != "name" {
+		t.Fatalf("value name %q", name)
+	}
+}
+
+func TestAnUnknownProfilesSubcommandIsAUsageError(t *testing.T) {
+	root, _ := tree(newHost("work"), nil)
+	_, _, err := run(root, "", "profiles", "use", "work")
+	var u *profile.UsageError
+	if !errors.As(err, &u) || !strings.Contains(err.Error(), `"use"`) {
+		t.Fatalf("got %v", err)
+	}
+	for _, sub := range []string{"list", "add", "rename", "remove"} {
+		if !strings.Contains(u.Remedy, sub) {
+			t.Errorf("remedy %q does not name %q", u.Remedy, sub)
+		}
+	}
+}
+
+func TestBareProfilesPrintsItsHelp(t *testing.T) {
+	root, _ := tree(newHost("work"), nil)
+	out, _, err := run(root, "", "profiles")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sub := range []string{"list", "add", "rename", "remove"} {
+		if !strings.Contains(out, sub) {
+			t.Errorf("help does not list %q:\n%s", sub, out)
+		}
 	}
 }

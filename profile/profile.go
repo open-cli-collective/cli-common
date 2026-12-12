@@ -29,11 +29,12 @@ import (
 // FlagName is the canonical long flag every Collective CLI registers.
 const FlagName = "profile"
 
-// FlagUsage is the --profile help text.
+// FlagUsage is the --profile help text. Its one backquoted word is the
+// value name pflag shows (`--profile name`); a second would replace it.
 func FlagUsage() string {
-	return "Profile (one account) this command acts on. Required by every command " +
+	return "The `name` of the profile (one account) this command acts on. Required by every command " +
 		"that touches an account or its credentials; there is no default. " +
-		"`profiles list` names them."
+		"The profiles command lists them."
 }
 
 // MaxNameLen is the longest profile name.
