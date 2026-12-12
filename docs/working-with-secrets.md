@@ -149,7 +149,7 @@ Because `/` is structural in this mapping, **`/` is forbidden inside any segment
 
 **Multi-key-per-ref is supported by all three platform backends.** A `Keyring` opened against one `ServiceName` holds any number of `Item`s with distinct `Item.Key` values. On macOS this is one Keychain service with multiple account names; on Windows, one target-name prefix with multiple targets; on Linux Secret Service, one collection with multiple items distinguished by attributes. So `slack-chat-api/work-account` legitimately holds both `work-account/bot_token` and `work-account/user_token` as separate, independently-readable entries.
 
-Multiple profiles let a user keep credentials for multiple tenants in the same OS keyring. A user with two Jira orgs has two config files (e.g. via `--config` or profile selection — out of scope here), each with a distinct `credential_ref`, each pointing at its own keychain bundle.
+Multiple profiles let a user keep credentials for multiple tenants in the same OS keyring. A user with two Jira orgs keeps two profiles, each with its own credential segment and keychain bundle, and names one on every command with `--profile` (`scriptability.md` §6; there is no default).
 
 **Why explicit, not by convention.** An org's deployment tooling can:
 - Pre-create the keyring entries (via MDM, `op`, a setup script) with any naming scheme it likes.
@@ -648,7 +648,7 @@ Already keychain-backed on macOS (the current code may use service name `slack-c
 - Add Windows Credential Manager support so post-migration Windows users no longer use the plaintext file (today Windows users get the file fallback).
 - **Hard-deprecate `config set-token <literal>`.** It violates §1.5 in two ways: positional secret ingress is even worse than flag-passed (no `=` to grep for in shell history, no obvious hint the argument is sensitive). The new behavior: invoking `slck config set-token` with a positional argument **exits nonzero immediately** with a message naming the migration path (`slck set-credential --ref slack-chat-api/default --key bot_token --stdin`, with `op read | ...` example). The command does not accept the value via any path — not flag, not positional, not stdin under the old name. The new ingress lives at `slck set-credential` per §1.5.2.
 - **Drop `SLACK_API_TOKEN` and `SLACK_USER_TOKEN` as runtime env sources** per §1.11 acceptance item 2. Today these env vars are read by the running CLI as primary credential sources; post-migration they are accepted only as ingress via `init --bot-token-from-env SLACK_API_TOKEN` (etc.). Audit every API client read path and remove direct `os.Getenv` calls. Update README and `--help` examples to use `op read | slck set-credential ... --stdin` and `init --bot-token-from-env`.
-- Multi-tenancy is out of scope for this migration. The standard's `credential_ref` mechanism supports it (a user could in principle hold two profiles), but no CLI surface for picking between profiles is added now.
+- Multi-tenancy was out of scope for this migration when it was written. It is now settled by `scriptability.md` §6: slck takes `--profile <name>` on every command that touches a workspace, with no default.
 - `config show` reports backend, ref, and which keys are present.
 
 ## §2.5 `nrq` (New Relic)

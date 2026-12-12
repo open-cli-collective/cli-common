@@ -61,7 +61,9 @@ func tree(h *host, env map[string]string) (*cobra.Command, *string) {
 	mail.AddCommand(&cobra.Command{Use: "info", RunE: run})
 	local := NoProfile(&cobra.Command{Use: "cache-path", RunE: run})
 	version := &cobra.Command{Use: "version", RunE: run}
-	root.AddCommand(mail, local, version)
+	info := &cobra.Command{Use: "info", RunE: run}
+	selfUpdate := &cobra.Command{Use: "self-update", RunE: run}
+	root.AddCommand(mail, local, version, info, selfUpdate)
 	Attach(root, "ex", h)
 	return root, acted
 }
@@ -101,11 +103,43 @@ func TestANestedCommandNamedLikeAnExemptOneStillNeedsAProfile(t *testing.T) {
 }
 
 func TestExemptCommandsRunWithoutProfile(t *testing.T) {
-	for _, args := range [][]string{{"cache-path"}, {"version"}, {"profiles", "list"}, {"help"}} {
+	for _, args := range [][]string{
+		{"cache-path"}, {"version"}, {"info"}, {"self-update"}, {"profiles", "list"}, {"help"},
+		{"completion", "bash"}, {"__complete", ""}, {"__completeNoDesc", ""}, {},
+	} {
 		root, _ := tree(newHost("work"), nil)
 		if _, _, err := run(root, "", args...); err != nil {
 			t.Errorf("%v: %v", args, err)
 		}
+	}
+}
+
+func TestExemptIsByNameOnlyAtTheRoot(t *testing.T) {
+	root, _ := tree(newHost("work"), nil)
+	find := func(path ...string) *cobra.Command {
+		c, _, err := root.Find(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	if Exempt(find("mail", "info")) {
+		t.Error("`mail info` exempt")
+	}
+	if !Exempt(find("info")) {
+		t.Error("root `info` not exempt")
+	}
+	if !Exempt(root) {
+		t.Error("bare root (prints help) not exempt")
+	}
+}
+
+func TestNewWithItsOwnJSONFlag(t *testing.T) {
+	root := &cobra.Command{Use: "ex", SilenceUsage: true, SilenceErrors: true}
+	root.AddCommand(New("ex", newHost("work"), nil))
+	out, _, err := run(root, "", "profiles", "list", "--json")
+	if err != nil || !strings.Contains(out, "profile-list/v1") {
+		t.Fatalf("%q %v", out, err)
 	}
 }
 

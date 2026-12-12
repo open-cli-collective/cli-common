@@ -144,7 +144,8 @@ type Host interface {
 	Rename(from, to string) error
 	// Remove deletes the profile's credentials under its credential segment
 	// (profile.Set.Remove returns it; never the bare name), then its config
-	// entry.
+	// entry. Credentials that are already absent count as deleted, so a
+	// remove interrupted between the two steps finishes when run again.
 	Remove(name string) error
 }
 
@@ -171,27 +172,28 @@ func NewList(names []string) List {
 	return l
 }
 
-// Attach registers --profile on root and adds the `profiles` command. The
-// list's --json is root's own persistent --json when it has one, else a
-// flag of the list's own.
+// Attach registers --profile on root and adds the `profiles` command. When
+// root has a persistent --json, the list reads that one, so it follows the
+// CLI's own output handling; otherwise the list gets a --json of its own.
+// Call it after root's persistent flags are registered.
 func Attach(root *cobra.Command, bin string, host Host) *cobra.Command {
 	Register(root)
-	cmd := New(bin, host)
-	if root.PersistentFlags().Lookup("json") == nil {
-		for _, c := range cmd.Commands() {
-			if c.Name() == "list" {
-				c.Flags().Bool("json", false, "Print profile-list/v1 JSON")
-			}
-		}
+	var asJSON JSONFunc
+	if root.PersistentFlags().Lookup("json") != nil {
+		asJSON = func(cmd *cobra.Command) (bool, error) { return cmd.Flags().GetBool("json") }
 	}
+	cmd := New(bin, host, asJSON)
 	root.AddCommand(cmd)
 	return cmd
 }
 
-// New builds the `profiles` command over host. Its list reads --json from
-// whatever flag of that name the command sees (Attach adds one when the
-// root has none).
-func New(bin string, host Host) *cobra.Command {
+// JSONFunc reports whether a command was asked for JSON output.
+type JSONFunc func(*cobra.Command) (bool, error)
+
+// New builds the `profiles` command over host. asJSON tells `profiles list`
+// whether to print profile-list/v1; nil gives the list a --json flag of its
+// own.
+func New(bin string, host Host, asJSON JSONFunc) *cobra.Command {
 	root := &cobra.Command{
 		Use:   "profiles",
 		Short: "List, add, rename and remove profiles (one account each)",
@@ -212,8 +214,11 @@ func New(bin string, host Host) *cobra.Command {
 			}
 			doc := NewList(names)
 			out := cmd.OutOrStdout()
-			asJSON, _ := cmd.Flags().GetBool("json")
-			if asJSON {
+			wantJSON, err := asJSON(cmd)
+			if err != nil {
+				return err
+			}
+			if wantJSON {
 				enc := json.NewEncoder(out)
 				enc.SetIndent("", "  ")
 				return enc.Encode(doc)
@@ -298,6 +303,10 @@ func New(bin string, host Host) *cobra.Command {
 	}
 	remove.Flags().BoolVar(&force, "force", false, "Remove without asking")
 
+	if asJSON == nil {
+		list.Flags().Bool("json", false, "Print profile-list/v1 JSON")
+		asJSON = func(cmd *cobra.Command) (bool, error) { return cmd.Flags().GetBool("json") }
+	}
 	root.AddCommand(list, add, rename, remove)
 	return root
 }
