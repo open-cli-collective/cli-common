@@ -116,6 +116,8 @@ Format: `<service>/<profile>`. For example:
 
 The `service` segment is the keychain service name. The `profile` segment is an opaque identifier scoped to that service; the CLI does not parse it.
 
+**Which profile a command uses is not this field's job.** Since 2026-12-11 (`scriptability.md` §6) every command that touches an account names its profile with `--profile <name>`, and the ref is `<service>/<segment>`, where the segment is the profile's name or, after a rename, the `credential_profile` its config entry records. A top-level `credential_ref` in a config, the `<service>/default` fallback and `<SERVICE>_CREDENTIAL_REF`, where this document and the per-CLI notes below still describe them, pick nothing: a CLI reads them only to migrate an existing default into a named profile.
+
 Within a bundle, individual secrets are addressed by well-known keys defined per CLI:
 - `atlassian-cli/default` → keys: `api_token`
 - `slack-chat-api/work-account` → keys: `bot_token`, `user_token`
@@ -147,7 +149,7 @@ Because `/` is structural in this mapping, **`/` is forbidden inside any segment
 
 **Multi-key-per-ref is supported by all three platform backends.** A `Keyring` opened against one `ServiceName` holds any number of `Item`s with distinct `Item.Key` values. On macOS this is one Keychain service with multiple account names; on Windows, one target-name prefix with multiple targets; on Linux Secret Service, one collection with multiple items distinguished by attributes. So `slack-chat-api/work-account` legitimately holds both `work-account/bot_token` and `work-account/user_token` as separate, independently-readable entries.
 
-Multiple profiles let a user keep credentials for multiple tenants in the same OS keyring. A user with two Jira orgs has two config files (e.g. via `--config` or profile selection — out of scope here), each with a distinct `credential_ref`, each pointing at its own keychain bundle.
+Multiple profiles let a user keep credentials for multiple tenants in the same OS keyring. A user with two Jira orgs keeps two profiles, each with its own credential segment and keychain bundle, and names one on every command with `--profile` (`scriptability.md` §6; there is no default).
 
 **Why explicit, not by convention.** An org's deployment tooling can:
 - Pre-create the keyring entries (via MDM, `op`, a setup script) with any naming scheme it likes.
@@ -563,7 +565,7 @@ This is the atlassian-cli application of §1.3's one-key-per-logical-credential 
 
 **Migration flattens the legacy `default:` section into the top level.** The current shared config nests connection fields under a `default:` block. Post-migration, those fields live at the top level (as shown above); only the per-tool `jtk:` / `cfl:` sub-sections remain as keyed blocks. Migration reads the old `default.*` values and writes them flat.
 
-Multi-tenancy (per-tenant profile UX — `--profile work` vs `--profile personal`) remains the open §2.7 item; it applies to the whole `atlassian-cli` consistently when it lands.
+Multi-tenancy is settled by `scriptability.md` §6: `--profile <name>` is required on every command that touches an account, with no default; it applies to the whole `atlassian-cli` consistently.
 
 **Work:**
 
@@ -646,7 +648,7 @@ Already keychain-backed on macOS (the current code may use service name `slack-c
 - Add Windows Credential Manager support so post-migration Windows users no longer use the plaintext file (today Windows users get the file fallback).
 - **Hard-deprecate `config set-token <literal>`.** It violates §1.5 in two ways: positional secret ingress is even worse than flag-passed (no `=` to grep for in shell history, no obvious hint the argument is sensitive). The new behavior: invoking `slck config set-token` with a positional argument **exits nonzero immediately** with a message naming the migration path (`slck set-credential --ref slack-chat-api/default --key bot_token --stdin`, with `op read | ...` example). The command does not accept the value via any path — not flag, not positional, not stdin under the old name. The new ingress lives at `slck set-credential` per §1.5.2.
 - **Drop `SLACK_API_TOKEN` and `SLACK_USER_TOKEN` as runtime env sources** per §1.11 acceptance item 2. Today these env vars are read by the running CLI as primary credential sources; post-migration they are accepted only as ingress via `init --bot-token-from-env SLACK_API_TOKEN` (etc.). Audit every API client read path and remove direct `os.Getenv` calls. Update README and `--help` examples to use `op read | slck set-credential ... --stdin` and `init --bot-token-from-env`.
-- Multi-tenancy is out of scope for this migration. The standard's `credential_ref` mechanism supports it (a user could in principle hold two profiles), but no CLI surface for picking between profiles is added now.
+- Multi-tenancy was out of scope for this migration when it was written. It is now settled by `scriptability.md` §6: slck takes `--profile <name>` on every command that touches a workspace, with no default.
 - `config show` reports backend, ref, and which keys are present.
 
 ## §2.5 `nrq` (New Relic)
@@ -685,7 +687,7 @@ This section originally posed sequencing as a choice between two options, recomm
 1. **`nrq`** (§2.5). The one CLI of the five not yet migrated. Can run in parallel with anything below it.
 2. **No-leak test landed in each per-CLI PR** (§1.12). Already the practice for B1–B3; mentioned here so it doesn't get dropped for `nrq`.
 3. **Installer / `config clear --all` rollout** in `cli-deployment-manifest.md` §1.5 and §3.
-4. **Profile selection / multi-tenant UX** (§2.7). Independent of everything above; revisit when there's a concrete need.
+4. **Profile selection / multi-tenant UX.** Settled: `scriptability.md` §6 (required `--profile`, no default, `cli-common/profile`).
 
 ---
 
@@ -711,6 +713,4 @@ This section originally posed sequencing as a choice between two options, recomm
 
 ## §2.7 Open questions
 
-Decisions captured above (per-service env vars; `account_id` and `region` moved to nrq's config file; slck workspace stored in config; multi-tenancy out of scope; gro OAuth client JSON treated as deployment material in a plain file; `_migration` JSON shape pinned in §1.8). One item remains:
-
-1. **Profile selection / multi-tenant UX.** The standard supports it (multiple `credential_ref`s per user), but the CLI surface for picking between profiles — `--profile foo`, `SLCK_PROFILE=foo`, separate config files, `~/.config/<service>/profiles/<name>.yml` — needs its own design pass. Not blocking; the migration is designed so this can be retrofitted without breaking existing single-profile users.
+Decisions captured above (per-service env vars; `account_id` and `region` moved to nrq's config file; slck workspace stored in config; gro OAuth client JSON treated as deployment material in a plain file; `_migration` JSON shape pinned in §1.8). No open questions remain. Profile selection, the last one, was settled on 2026-12-11 by `scriptability.md` §6: `--profile <name>` on every command that touches an account, required, with no default, no current profile and no `<SERVICE>_PROFILE` / `<SERVICE>_CREDENTIAL_REF` or config fallback; implemented by `cli-common/profile`.

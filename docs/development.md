@@ -19,6 +19,8 @@ profile** in [`repo-layout.md`](repo-layout.md) §2.1.
 | `statedir` | config/cache/data path resolver — [`working-with-state.md`](working-with-state.md) §6a |
 | `statedirtest` | hermetic test helper (8-var env override) — [`working-with-state.md`](working-with-state.md) §3.1 / §5.3 |
 | `secretout` | a secret value in a command's output: placeholder, `--reveal`/`--to-file`/`--to-command` — [`working-with-secrets.md`](working-with-secrets.md) §1.13 |
+| `profile` | the required `--profile` rule: names, `Require`, retired-selector refusal, profile sets whose renames keep keyring names and whose credential segments never collide — [`scriptability.md`](scriptability.md) §6 |
+| `profile/profilecmd` | the rule in a cobra tree: `Attach` (persistent `--profile` and the `profiles` command), the `Check` guard, `NoProfile` — [`scriptability.md`](scriptability.md) §6 |
 | `cache` | tier-1 cache core: envelope, atomic write, freshness — [`working-with-state.md`](working-with-state.md) §6b |
 
 ## Build / test
@@ -40,7 +42,7 @@ OS keychain or home directories; that class of leak is exactly what
 
 No auto-release, no `version.txt` (library profile, `repo-layout.md` §2.1).
 Semver tags are cut manually. Any exported API **or behavior** change in any
-exported package (`credstore`, `secretout`, `statedir`, `statedirtest`, `cache`) is either
+exported package (`credstore`, `secretout`, `statedir`, `statedirtest`, `cache`, `profile`) is either
 purely additive or rides the coordinated consumer release train in
 [`working-with-state.md`](working-with-state.md) §6 — no tag until every
 ported consumer is green against the candidate SHA.
