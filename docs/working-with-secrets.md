@@ -563,7 +563,7 @@ This is the atlassian-cli application of §1.3's one-key-per-logical-credential 
 
 **Migration flattens the legacy `default:` section into the top level.** The current shared config nests connection fields under a `default:` block. Post-migration, those fields live at the top level (as shown above); only the per-tool `jtk:` / `cfl:` sub-sections remain as keyed blocks. Migration reads the old `default.*` values and writes them flat.
 
-Multi-tenancy (per-tenant profile UX — `--profile work` vs `--profile personal`) remains the open §2.7 item; it applies to the whole `atlassian-cli` consistently when it lands.
+Multi-tenancy is settled by `scriptability.md` §6: `--profile <name>` is required on every command that touches an account, with no default; it applies to the whole `atlassian-cli` consistently.
 
 **Work:**
 
@@ -685,7 +685,7 @@ This section originally posed sequencing as a choice between two options, recomm
 1. **`nrq`** (§2.5). The one CLI of the five not yet migrated. Can run in parallel with anything below it.
 2. **No-leak test landed in each per-CLI PR** (§1.12). Already the practice for B1–B3; mentioned here so it doesn't get dropped for `nrq`.
 3. **Installer / `config clear --all` rollout** in `cli-deployment-manifest.md` §1.5 and §3.
-4. **Profile selection / multi-tenant UX** (§2.7). Independent of everything above; revisit when there's a concrete need.
+4. **Profile selection / multi-tenant UX.** Settled: `scriptability.md` §6 (required `--profile`, no default, `cli-common/profile`).
 
 ---
 
@@ -713,4 +713,4 @@ This section originally posed sequencing as a choice between two options, recomm
 
 Decisions captured above (per-service env vars; `account_id` and `region` moved to nrq's config file; slck workspace stored in config; multi-tenancy out of scope; gro OAuth client JSON treated as deployment material in a plain file; `_migration` JSON shape pinned in §1.8). One item remains:
 
-1. **Profile selection / multi-tenant UX.** The standard supports it (multiple `credential_ref`s per user), but the CLI surface for picking between profiles — `--profile foo`, `SLCK_PROFILE=foo`, separate config files, `~/.config/<service>/profiles/<name>.yml` — needs its own design pass. Not blocking; the migration is designed so this can be retrofitted without breaking existing single-profile users.
+1. **Profile selection / multi-tenant UX.** Settled 2026-12-11 by `scriptability.md` §6: `--profile <name>` on every command that touches an account, required, with no default, no current profile and no `<SERVICE>_PROFILE` / `<SERVICE>_CREDENTIAL_REF` or config fallback; implemented by `cli-common/profile`.

@@ -147,17 +147,19 @@ This is the only sanctioned mechanism for a CLI to invoke the user's GUI. CLIs s
 
 ---
 
-## §6 `--profile` reservation
+## §6 `--profile`: required, no default
 
-Some current CLIs (atlassian-cli's multi-tenant story, the planned code-review CLI's "Claude-at-work-on-bitbucket / Codex-at-home-on-github" use case) need to talk to multiple upstream instances per user. The forward-compatible flag name for this is **`--profile`**.
+**Rule (owner, 2026-12-11).** Every Collective CLI is profile-based, so several accounts can be kept and managed side by side, and **`--profile <name>` is required on every command that touches an account or its credentials.** There is no default profile, no "current" profile, and no environment variable or config value that picks one silently; a lone profile is never picked for the caller. The reason: an agent calls a command thinking it is for one account, and a default makes it act on a different one. The separation between accounts is the point.
 
-This doc reserves `--profile` across the family:
+- **Without `--profile`, a command that touches an account fails fast** with a usage error (exit 2, §3.2) that lists the profiles that exist, by name only, and says how to pass one. It fails before any keyring or network work, so a missing flag never raises a keychain dialog.
+- **Profile-free commands stay usable without it:** `--help`, `--version`, `info`, `profiles` (all of it), `self-update`, `completion`, and any command marked as touching no account (a local cache path, a docs command).
+- **A single-account CLI is still profile-based:** its one account is a named profile, so a second can be added without any caller changing.
+- **`profiles list|add|rename|remove`** manage them. `profiles list --json` prints `profile-list/v1` (`{"schema": "profile-list/v1", "profiles": [{"name": …}]}`), the same document the piekstra Rust family prints. `remove` asks first (`--force` to skip) and refuses to ask when stdin is not a terminal.
+- **Per-profile credentials and config.** A profile's secrets are the credstore ref `<service>/<profile>` (`working-with-secrets.md` §1.3), one bundle per profile; its non-secret settings are its entry under `profiles:` in `config.yml`. A rename changes config only: the moved entry records `credential_profile: <old segment>`, so keychain items keep their names and macOS asks for no new Always Allow.
+- **Retired selectors.** A top-level `credential_ref` in `config.yml`, `<SERVICE>_CREDENTIAL_REF` and `<SERVICE>_PROFILE` no longer pick an account. When one of the variables is set and `--profile` is not, the command fails naming it; its value is never used.
+- **Migrating a CLI that had a default.** The old default (usually the profile `default`, credstore ref `<service>/default`) stays where it is in the keyring and is renamed in config to the account it really is (`<cli> profiles rename default <name>`), so its grant carries over. Every caller (scripts, launchd jobs, skills, other CLIs) passes `--profile <name>` before the release that requires it is installed.
 
-- New CLIs MUST NOT use `--profile` for any other purpose. The name is held back even when no CLI implements multi-tenant yet.
-- When a CLI does implement profiles, the value space is opaque per-CLI; the standard does not prescribe a profile naming convention.
-- The relationship between `--profile` and `credential_ref` (`working-with-secrets.md` §1.3) is "profiles select; `credential_ref` resolves." A future profile-aware CLI looks up the active profile's `credential_ref` and the secret resolves from there.
-
-No CLI ships `--profile` today. Reserving the name now prevents painting ourselves into a corner.
+**Implementation:** `github.com/open-cli-collective/cli-common/profile` (names, `Require`, `RefuseRetiredEnv`, `Set`, `Record`, `RenameKeepingCredentials`) and `profile/profilecmd` (cobra: `Register` for the persistent flag, `Check` first in the root's `PersistentPreRunE`, `NoProfile` to mark a command that touches no account, `New(host)` for the `profiles` command). `Check` is on for every command by default, so a command nobody marked fails closed: it asks for `--profile`, it never runs as some account.
 
 ---
 
@@ -196,6 +198,6 @@ The new docs are forward-looking. Scriptability divergences:
 - **`gro` ships a cli-common cache but no top-level `refresh` subcommand.** Cache invalidation is exposed via per-command `--refresh` flags (e.g., `gro drive drives --refresh` at `google-readonly/internal/cmd/drive/drives.go:106`); divergence from `working-with-state.md` §4.6.
 - **`slck me` returns nil with no tokens** (`slack-chat-api/internal/cmd/me/me.go:101-105`) — fails the §3.1 health-check contract; a script doing `slck me || install_credentials` will skip the install.
 - **No CLI implements the §3.2 exit-code taxonomy.** Most roots collapse `Execute()` errors to exit 1. Backfilling requires the typed-error layer described in §3.2.
-- **No CLI implements `--profile`.** Reserved per §6; no implementation expected until codereview or a multi-tenant atlassian-cli refresh forces the issue.
+- **`--profile` is not yet required anywhere.** gro and grw take `--profile` but fall back to `GOOGLE_READONLY_CREDENTIAL_REF` / `GOOGLE_READWRITE_CREDENTIAL_REF` and the config's `credential_ref` (`default`); slck takes `--profile` but falls back to the configured `credential_ref`; cr has `--profile`. Each moves to `profile/profilecmd` (cli-common v0.7.0) in its own PR, with its callers moved first.
 
 Command-surface divergences live in `command-surface.md` §9. Output-side divergences live in `output-and-rendering.md` §10.

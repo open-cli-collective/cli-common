@@ -66,7 +66,7 @@ When two docs appear to conflict, the one higher on its axis wins **on the surfa
 | [`working-with-state.md`](working-with-state.md) | Working with non-secret on-disk state — config file location, cache layout, atomic writes, hermetic test isolation, the `refresh` command, legacy migration acceptance matrix. |
 | [`command-surface.md`](command-surface.md) | Adding or naming commands and flags — verbs (`create` / `delete` / `add` / `remove`), positional-vs-flag, mutation safety (resource `--force` vs credential `--overwrite`), the two prompt classes (setup wizards vs safety confirmations), boolean discipline, async (`--wait`/`--no-wait`), short-alias map, naming hygiene. |
 | [`output-and-rendering.md`](output-and-rendering.md) | Shaping what a command prints — text-first principle, the `--id` / `--extended` / `--fulltext` / `--fields` coordinate system, pipe-delimited tables, key:value blocks, ISO-8601 dates, pagination, name/ID resolution, stdout/stderr stream discipline, color stance, JSON scope, the data ↔ presentation seam. |
-| [`scriptability.md`](scriptability.md) | Making a CLI deployable — `init` wizard parity, `--non-interactive` + TTY detection, exit codes (the `me` health-check contract), the browser-open pattern, `--profile` reservation, cross-refs to secret-ingress and `refresh`. |
+| [`scriptability.md`](scriptability.md) | Making a CLI deployable — `init` wizard parity, `--non-interactive` + TTY detection, exit codes (the `me` health-check contract), the browser-open pattern, `--profile` required with no default (§6), cross-refs to secret-ingress and `refresh`. |
 
 ### Repo axis — how the project is built, released, and shipped
 

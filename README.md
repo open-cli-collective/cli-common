@@ -9,6 +9,15 @@ credential-store library. It implements the **Open CLI Collective
 Secret-Handling Standard** ([`docs/working-with-secrets.md`](docs/working-with-secrets.md)),
 the source of truth for how Collective CLIs handle secrets and credentials.
 
+## `profile`
+
+`github.com/open-cli-collective/cli-common/profile` and `profile/profilecmd`
+implement the required-profile rule ([`docs/scriptability.md`](docs/scriptability.md) §6):
+every command that touches an account takes `--profile <name>`, with no
+default, no current profile and no environment or config fallback. A CLI
+adopts it by calling `profilecmd.Register(root)`, `profilecmd.Check` first in
+its root `PersistentPreRunE`, and adding `profilecmd.New(host)`.
+
 ## Standards
 
 The Collective's cross-CLI standards are versioned here, alongside the code
@@ -31,7 +40,7 @@ copies:
   data ↔ presentation seam.
 - [`docs/scriptability.md`](docs/scriptability.md) — installer-script
   ergonomics: `init` wizard parity, `--non-interactive`, exit codes,
-  browser-open, `--profile` reservation.
+  browser-open, `--profile` (required, no default).
 
 Tracking: epic **INT-310** (Get Claude desktop working for people).
 
