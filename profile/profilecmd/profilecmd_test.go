@@ -251,8 +251,22 @@ func TestAnUnknownProfilesSubcommandIsAUsageError(t *testing.T) {
 	if !errors.As(err, &u) || !strings.Contains(err.Error(), `"use"`) {
 		t.Fatalf("got %v", err)
 	}
-	root, _ = tree(newHost("work"), nil)
-	if _, _, err := run(root, "", "profiles"); err != nil {
-		t.Fatalf("bare profiles: %v", err)
+	for _, sub := range []string{"list", "add", "rename", "remove"} {
+		if !strings.Contains(u.Remedy, sub) {
+			t.Errorf("remedy %q does not name %q", u.Remedy, sub)
+		}
+	}
+}
+
+func TestBareProfilesPrintsItsHelp(t *testing.T) {
+	root, _ := tree(newHost("work"), nil)
+	out, _, err := run(root, "", "profiles")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sub := range []string{"list", "add", "rename", "remove"} {
+		if !strings.Contains(out, sub) {
+			t.Errorf("help does not list %q:\n%s", sub, out)
+		}
 	}
 }
