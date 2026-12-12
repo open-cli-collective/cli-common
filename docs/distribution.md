@@ -426,7 +426,7 @@ keychain_probe:                         # drives the §2 darwin functional gate;
     content: |
       credential_ref: slack-chat-api/default
       workspace: smoke
-  command: ["--output", "json", "config", "show"]
+  command: ["--profile", "default", "config", "show", "--json"]   # --profile is required; the seeded credential_ref becomes profile `default`
   output: json                          # json → assert jq paths; text → match regexes
   assertions:                           # output: json
     .backend: keychain
