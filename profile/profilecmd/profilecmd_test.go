@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/open-cli-collective/cli-common/profile"
 )
@@ -231,5 +232,14 @@ func TestConfirmRefusesAStdinThatIsNotATerminal(t *testing.T) {
 	ok, err := Confirm(f, &bytes.Buffer{}, "sure?")
 	if ok || err == nil || !strings.Contains(err.Error(), "--force") {
 		t.Fatalf("%v %v", ok, err)
+	}
+}
+
+func TestProfileFlagHelpShowsItsValueAsAName(t *testing.T) {
+	root := &cobra.Command{Use: "ex"}
+	Register(root)
+	f := root.PersistentFlags().Lookup("profile")
+	if name, _ := pflag.UnquoteUsage(f); name != "name" {
+		t.Fatalf("value name %q", name)
 	}
 }
