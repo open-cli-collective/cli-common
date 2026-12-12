@@ -243,3 +243,16 @@ func TestProfileFlagHelpShowsItsValueAsAName(t *testing.T) {
 		t.Fatalf("value name %q", name)
 	}
 }
+
+func TestAnUnknownProfilesSubcommandIsAUsageError(t *testing.T) {
+	root, _ := tree(newHost("work"), nil)
+	_, _, err := run(root, "", "profiles", "use", "work")
+	var u *profile.UsageError
+	if !errors.As(err, &u) || !strings.Contains(err.Error(), `"use"`) {
+		t.Fatalf("got %v", err)
+	}
+	root, _ = tree(newHost("work"), nil)
+	if _, _, err := run(root, "", "profiles"); err != nil {
+		t.Fatalf("bare profiles: %v", err)
+	}
+}

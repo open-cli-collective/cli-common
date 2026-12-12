@@ -201,6 +201,18 @@ func New(bin string, host Host, asJSON JSONFunc) *cobra.Command {
 			"default. These commands manage the profiles and need no --profile.",
 	}
 	NoProfile(root)
+	// Without a RunE, cobra answers an unknown subcommand (a retired
+	// `profiles use`) with help and exit 0; refuse it instead.
+	root.Args = cobra.ArbitraryArgs
+	root.RunE = func(cmd *cobra.Command, args []string) error {
+		if len(args) == 0 {
+			return cmd.Help()
+		}
+		return &profile.UsageError{
+			Msg:    fmt.Sprintf("unknown command %q for %q", args[0], cmd.CommandPath()),
+			Remedy: "the profiles commands are list, add, rename and remove",
+		}
+	}
 
 	list := &cobra.Command{
 		Use:     "list",
