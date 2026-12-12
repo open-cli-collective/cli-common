@@ -15,7 +15,8 @@ the source of truth for how Collective CLIs handle secrets and credentials.
 implement the required-profile rule ([`docs/scriptability.md`](docs/scriptability.md) §6):
 every command that touches an account takes `--profile <name>`, with no
 default, no current profile and no environment or config fallback. A CLI
-adopts it by calling `profilecmd.Attach(root, bin, host)` and
+adopts it by calling `profilecmd.Attach(root, bin, host)` (after the root's
+persistent flags, such as `--json`, are registered) and
 `profilecmd.Check(cmd, profilecmd.Options{…})` first in its root
 `PersistentPreRunE`.
 
