@@ -108,7 +108,9 @@ Required sequence:
 2. Create the standard repo skeleton from `repo-layout.md`.
 3. Add `AGENTS.md` and `CLAUDE.md` as indexes, and `docs/development.md` for
    repo-local facts, not copied shared policy.
-4. Implement runtime behavior against the behavior-axis docs.
+4. Implement runtime behavior against the behavior-axis docs. Decide for each
+   command whether it runs long enough to write a status feed
+   (`output-and-rendering.md` §5.1).
 5. Implement CI, release, distribution, and required files against the repo-axis
    docs.
 6. Verify through the repo's standard Makefile and CI contracts.

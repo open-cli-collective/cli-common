@@ -143,6 +143,38 @@ Neither stream carries a secret value unless the caller asks for it (`working-wi
 
 Renderer reference: `atlassian-cli/shared/present/render.go:15` — `Render(model *OutputModel, style Style) RenderedOutput` returns a struct with separate `Stdout` and `Stderr` strings. Routing is **explicit** via section types (`MessageSection` etc. set `StreamStderr`); the zero value routes to stdout. Do not infer routing from section type alone.
 
+### §5.1 Status feed
+
+An app that runs commands for an agent or a person cannot follow a long command from its pipes. Such a host names a directory in `STATUS_FEED_DIR`, and the command appends JSON lines about its progress to its own file there, in the [status feed](https://github.com/piekstra/status-feed/blob/main/SPEC.md) format. Nothing goes to stdout or stderr, so `--json` output and agent token use are unchanged. Without the variable nothing is written.
+
+**Which commands.** A command that runs long enough for someone to switch away SHOULD write one: a loop over network calls, a review, a build, a wait on another system or on a person's approval. Quick reads do not.
+
+**How.** Use `github.com/piekstra/status-feed` (Go; the repository also has a Rust crate) rather than writing the lines by hand. `codereview-cli/internal/reviewfeed` is the family reference.
+
+| Need | Report |
+|------|--------|
+| Work starts, and each step after | The root record `working`, with `msg` naming the step, and `progress` (0-100) only when the command knows how much work there is. |
+| A stage or a unit of work | A child record with an `id` and a `title`, and its own state. |
+| Where to look | A `link` on the record it belongs to. |
+| A wait on a person | The record `blocked` with its `kind`, and an `action` holding the exact command that resolves it. Hosts show the command and never run it. |
+| The outcome | `end` on every exit path, with the exit code, a one-line message and the state: `done` when the command did what it was asked, `error` when it failed, `idle` when it was interrupted or canceled, `blocked` with its `kind` when it exits while the work it started still waits on a person. A host keeps an action up after the exit only for `blocked`. |
+
+**Rules.**
+
+- A feed that cannot be written never fails or slows the command.
+- The feed does not depend on a terminal, the output format or a quiet flag.
+- No field carries a secret, a credential or private content. Titles, messages, links and commands are shown on screen by the host.
+- Children inherit the variables. A command whose children should nest under its run passes `STATUS_FEED_PARENT` through the library; one whose children must not report (an agent that runs a test suite, for example) takes both variables out of their environment.
+- Tests clear an inherited `STATUS_FEED_DIR`, so a test run inside a host writes no feeds there. Tests of the feed set it to a temporary directory, and the no-leak test (`working-with-secrets.md` §1.12) covers the feed of each command that writes one.
+
+To check a command (`go install github.com/piekstra/status-feed/cmd/statusfeed@latest` installs the checker):
+
+```bash
+dir=$(mktemp -d)
+STATUS_FEED_DIR="$dir" <tool> <command>
+statusfeed validate "$dir"/*.jsonl
+```
+
 ---
 
 ## §6 Pagination
@@ -243,6 +275,7 @@ The new docs are forward-looking. The following current divergences from this st
 - **Resource-read JSON is widespread.** slck, sfdc, nrq, cfl all expose JSON on resource reads via global `-o json`; gro exposes it via per-command `--json`. Only jtk holds the §2 line (reserves JSON for `automation export`). New CLIs MUST NOT add resource-read JSON.
 - **gro has no root `--no-color` flag** — `google-readonly/internal/cmd/root/root.go:107-109` registers a global `--verbose` and the credstore backend flag but no color flag. Its lipgloss styling at `google-readonly/internal/view/view.go:34` honors the `NO_COLOR` env natively, which papers over the gap for users who set the env, but the missing flag is a divergence from §8.
 - **isatty gating: verified family-wide 2026-06-11** (cli-common#55). §8 requires color to auto-disable on non-TTY output. Audited every color path — color-package imports plus raw-ANSI-literal sweep of non-test source — across the family: atlassian-cli@af0b0b0 (jtk+cfl, all color in `shared/view/view.go`), google-readonly@d61bbc2, newrelic-cli@ed6e6a4, slack-chat-api@edf1aa0 (no color paths at all), salesforce-cli@f62ccc8. No raw ANSI writers, no `color.NoColor = false` / `EnableColor` / forced renderer profiles anywhere; every override found is a *disable* (`--no-color` plumbing; gro additionally drops to `termenv.Ascii`). Library TTY-detection defaults are therefore in effect in all six CLIs — conformant with §8's **isatty-gating requirement** specifically (gro's missing root `--no-color` flag, above, remains an open §8 divergence).
+- **Only `cr` writes a status feed** (§5.1), from `cr review`. A `cr` ended by a signal writes no `end`, so a host shows the run as lost rather than interrupted; new CLIs write `idle`. Other CLIs adopt it when a long-running command of theirs is added or reworked.
 - **No CLI has output goldens.** Per §9.5 this is recommended-not-normative pending the cli-common helper.
 
 Command-surface divergences (init flag-skip failures, missing `set-credential`) are catalogued in `command-surface.md` §9. Scriptability divergences (missing `--non-interactive`, `me` not exiting non-zero) are catalogued in `scriptability.md` §9.
