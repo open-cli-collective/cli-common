@@ -2,6 +2,25 @@
 
 Shared libraries for the Open CLI Collective CLIs.
 
+## `progress`
+
+`github.com/open-cli-collective/cli-common/progress` reports long-running
+commands to interactive terminals (OSC 9;4 and OSC 7501) and to hosts that
+set `STATUS_FEED_DIR` (status feed 1.0 JSONL). See [output and rendering](docs/output-and-rendering.md#51-status-feed).
+
+```go
+// Pass nil for terminal when stderr is redirected or output is machine-readable.
+run, err := progress.Start(progress.Options{App: "demo", Terminal: terminal})
+if err == nil && run.Enabled() {
+    _ = run.Status(progress.Record{State: progress.Working, Msg: "Preparing"})
+    _ = run.Status(progress.Record{State: progress.Working, Progress: new(50)})
+    _ = run.End(progress.End{State: progress.Done, Msg: "Finished"})
+}
+```
+
+Call `End` on every exit path, including failures and interruptions. Child
+records with an ID go only to the host. Use public metadata in all fields.
+
 ## `credstore`
 
 `github.com/open-cli-collective/cli-common/credstore` is the shared
