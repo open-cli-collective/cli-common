@@ -68,7 +68,12 @@ func openFeed(o Options) *fileFeed {
 		}
 		break
 	}
-	f := &fileFeed{id: id, file: file, records: make(map[string]*slot)}
+	return startFeed(file, id, pid, o)
+}
+
+func startFeed(file *os.File, id string, pid int, o Options) *fileFeed {
+	// Reserve one of the 256 records for the root, even if children report first.
+	f := &fileFeed{id: id, file: file, records: map[string]*slot{"": {}}}
 	header := map[string]any{"feed": "1.0", "run": id, "pid": pid, "app": o.App, "title": clean(o.Title, 192), "version": clean(o.Version, 64)}
 	if parent := o.Getenv(EnvParent); parentID.MatchString(parent) {
 		header["parent"] = parent
@@ -90,6 +95,9 @@ func openFeed(o Options) *fileFeed {
 		}
 	}
 	f.write("run", header)
+	if !f.active() {
+		return nil
+	}
 	return f
 }
 
@@ -164,7 +172,7 @@ var relation = regexp.MustCompile(`^[a-z0-9_-]{1,32}$`)
 func (r *Run) Link(l Link) error {
 	l.Label = clean(l.Label, 192)
 	u, err := url.Parse(l.URL)
-	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || len(l.URL) > 2048 ||
+	if err != nil || u.User != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || len(l.URL) > 2048 ||
 		strings.ContainsFunc(l.URL, func(c rune) bool { return unicode.IsControl(c) || unicode.IsSpace(c) || unicode.Is(unicode.Cf, c) }) ||
 		l.Label == "" || (l.Rel != "" && !relation.MatchString(l.Rel)) {
 		return fmt.Errorf("invalid progress link")

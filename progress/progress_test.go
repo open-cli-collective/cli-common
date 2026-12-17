@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -78,27 +79,29 @@ func read(t *testing.T, dir string) []map[string]any {
 }
 
 func TestFile(t *testing.T) {
-	dir := t.TempDir()
-	r := start(t, dir, nil)
-	if err := r.Link(Link{Rel: "pr", Label: "PR", URL: "https://example.org/1"}); err != nil {
-		t.Fatal(err)
-	}
-	_ = r.Status(Record{State: Working, Msg: "a\n\u202eb"})
-	percent := 50
-	_ = r.Status(Record{State: Working, Progress: new(20)})
-	_ = r.Status(Record{State: Working, Progress: &percent})
-	percent = 80
-	_ = r.Status(Record{ID: "review/a", State: Done, Title: strings.Repeat("🐈", 100)})
-	_ = r.End(End{State: Done, Msg: "finished", Outcome: map[string]string{"outcome": "approved"}})
-	lines := read(t, dir)
-	if len(lines) != 6 || lines[0]["feed"] != "1.0" || lines[0]["parent"] != "parent" || lines[0]["origin"].(map[string]any)["CODEX_THREAD_ID"] != "abc" ||
-		lines[1]["rel"] != "pr" || lines[2]["msg"] != "a b" || lines[3]["id"] != "review/a" || lines[4]["progress"] != 50.0 || lines[5]["exit"] != 0.0 || lines[5]["outcome"].(map[string]any)["outcome"] != "approved" {
-		t.Fatalf("unexpected feed %+v", lines)
-	}
-	title := lines[3]["title"].(string)
-	if !utf8.ValidString(title) || len(title) > 192 || !strings.HasSuffix(title, "…") {
-		t.Fatal(title)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		dir := t.TempDir()
+		r := start(t, dir, nil)
+		if err := r.Link(Link{Rel: "pr", Label: "PR", URL: "https://example.org/1"}); err != nil {
+			t.Fatal(err)
+		}
+		_ = r.Status(Record{State: Working, Msg: "a\n\u202eb"})
+		percent := 50
+		_ = r.Status(Record{State: Working, Progress: new(20)})
+		_ = r.Status(Record{State: Working, Progress: &percent})
+		percent = 80
+		_ = r.Status(Record{ID: "review/a", State: Done, Title: strings.Repeat("🐈", 100)})
+		_ = r.End(End{State: Done, Msg: "finished", Outcome: map[string]string{"outcome": "approved"}})
+		lines := read(t, dir)
+		if len(lines) != 6 || lines[0]["feed"] != "1.0" || lines[0]["parent"] != "parent" || lines[0]["origin"].(map[string]any)["CODEX_THREAD_ID"] != "abc" ||
+			lines[1]["rel"] != "pr" || lines[2]["msg"] != "a b" || lines[3]["id"] != "review/a" || lines[4]["progress"] != 50.0 || lines[5]["exit"] != 0.0 || lines[5]["outcome"].(map[string]any)["outcome"] != "approved" {
+			t.Fatalf("unexpected feed %+v", lines)
+		}
+		title := lines[3]["title"].(string)
+		if !utf8.ValidString(title) || len(title) > 192 || !strings.HasSuffix(title, "…") {
+			t.Fatal(title)
+		}
+	})
 }
 
 func TestInvalidReports(t *testing.T) {
@@ -173,5 +176,68 @@ func TestFileFailureDoesNotSuppressTerminal(t *testing.T) {
 	_ = r.End(End{State: Done})
 	if r.feed.active() || !strings.Contains(out.String(), "state=done") {
 		t.Fatal(out.String())
+	}
+}
+
+func TestRejectLinkWithUserInfo(t *testing.T) {
+	dir := t.TempDir()
+	r := start(t, dir, nil)
+	for _, raw := range []string{"https://user:secret@example.org", "http://user@example.org"} {
+		if r.Link(Link{Label: "PR", URL: raw}) == nil {
+			t.Fatal("accepted user info")
+		}
+	}
+	if lines := read(t, dir); len(lines) != 1 {
+		t.Fatal("unexpected link")
+	}
+}
+
+func TestRootAfterManyChildren(t *testing.T) {
+	dir := t.TempDir()
+	r := start(t, dir, nil)
+	for i := range 256 {
+		if err := r.Status(Record{ID: strconv.Itoa(i), State: Working}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = r.Status(Record{State: Working, Progress: new(75)})
+	lines := read(t, dir)
+	if len(lines) != 257 || lines[256]["progress"] != 75.0 || lines[256]["id"] != nil {
+		t.Fatal("missing root or too many records")
+	}
+}
+
+func TestHeaderFailure(t *testing.T) {
+	file, err := os.CreateTemp(t.TempDir(), "header")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	opts := Options{App: "demo", Getenv: func(string) string { return "" }}
+	r := &Run{app: opts.App, terminal: &out, feed: startFeed(file, "failed", os.Getpid(), opts)}
+	_ = r.End(End{State: Done})
+	if r.ID() != "" || !strings.Contains(out.String(), "state=done") {
+		t.Fatal("failed header published an ID or suppressed terminal")
+	}
+}
+
+func TestOversizedOutcome(t *testing.T) {
+	dir := t.TempDir()
+	r := start(t, dir, nil)
+	facts := map[string]string{}
+	for i := range 32 {
+		facts[strconv.Itoa(i)] = strings.Repeat("x", 256)
+	}
+	_ = r.End(End{Exit: 7, State: Error, Msg: "failed", Outcome: facts})
+	lines := read(t, dir)
+	if len(lines) != 2 {
+		t.Fatal(len(lines))
+	}
+	end := lines[1]
+	if end["type"] != "end" || end["exit"] != 7.0 || end["state"] != "error" || end["msg"] != "failed" || end["outcome"] != nil {
+		t.Fatal(end)
 	}
 }
