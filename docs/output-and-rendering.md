@@ -149,7 +149,9 @@ An app that runs commands for an agent or a person cannot follow a long command 
 
 **Which commands.** A command that runs long enough for someone to switch away SHOULD write one: a loop over network calls, a review, a build, a wait on another system or on a person's approval. Quick reads do not.
 
-**How.** Use `github.com/piekstra/status-feed` (Go; the repository also has a Rust crate) rather than writing the lines by hand. `codereview-cli/internal/reviewfeed` is the family reference.
+**How.** Use `github.com/open-cli-collective/cli-common/progress` for Go commands. It writes run metadata, status records, root links and final outcomes. The optional blocked state and actions described below are outside the current writer API. `codereview-cli/internal/reviewfeed` is the family reference.
+
+For terminal progress, pass interactive stderr as `Options.Terminal` only when it interprets escapes, `TERM` is not `dumb` and output is not machine-readable. The root record drives an OSC 9;4 progress bar and an OSC 7501 status message. Ending the run clears the bar. A nil terminal leaves the host feed enabled.
 
 | Need | Report |
 |------|--------|
@@ -164,7 +166,7 @@ An app that runs commands for an agent or a person cannot follow a long command 
 - A feed that cannot be written never fails or slows the command.
 - The feed does not depend on a terminal, the output format or a quiet flag.
 - No field carries a secret, a credential or private content. Titles, messages, links and commands are shown on screen by the host.
-- Children inherit the variables. A command whose children should nest under its run passes `STATUS_FEED_PARENT` through the library; one whose children must not report (an agent that runs a test suite, for example) takes both variables out of their environment.
+- Children inherit the variables. A command whose children should nest under its run sets `STATUS_FEED_PARENT` to `run.ID()` in the child environment; one whose children must not report (an agent that runs a test suite, for example) takes both variables out of their environment.
 - Tests clear an inherited `STATUS_FEED_DIR`, so a test run inside a host writes no feeds there. Tests of the feed set it to a temporary directory, and the no-leak test (`working-with-secrets.md` §1.12) covers the feed of each command that writes one.
 
 To check a command (`go install github.com/piekstra/status-feed/cmd/statusfeed@latest` installs the checker):
