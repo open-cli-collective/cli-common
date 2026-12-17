@@ -174,6 +174,48 @@ grants once more and it then sticks. Note this in the release notes.
 
 ---
 
+### Pruning stale trusted applications
+
+Run this optional maintenance tool on a Mac with Xcode Command Line Tools.
+It scans **all generic and internet passwords** in the login keychain, including
+other apps' entries. Pass `--keychain PATH` to select a different file instead.
+
+```sh
+scripts/prune-macos-keychain-acls.sh          # preview only
+scripts/prune-macos-keychain-acls.sh --apply  # rescan and edit in place
+```
+
+The preview shows service names for generic passwords, application paths and
+the validation result. Review it locally. Mount external volumes first and
+avoid concurrent updates. An offline app can look like missing code, and a
+binary at a different path may still satisfy the same signing requirement.
+
+For each explicit absolute path, macOS checks the executable against the
+stored trusted application. Only two results qualify for pruning.
+
+| Result | Meaning |
+|---|---|
+| `errSecCSStaticCodeNotFound` (−67068) | macOS cannot find code at the recorded path. |
+| `CSSMERR_CSP_VERIFY_FAILED` (−2147415734) | The code fails the stored identity check. |
+
+The tool keeps valid grants, unknown validation results and opaque entries.
+Age, version numbers and build directories play no role. The helper uses
+legacy Security.framework APIs, including two functions from Apple's
+[`SecTrustedApplicationPriv.h`](https://github.com/apple-oss-distributions/Security/blob/main/OSX/libsecurity_keychain/lib/SecTrustedApplicationPriv.h).
+Availability can change with macOS releases.
+
+Apply never reads password values, recreates items or adds trusted apps.
+macOS may request approval per item. A list losing its last app stays
+explicitly empty so future reads may require approval, including scheduled
+jobs. The helper reads back each change and checks remaining app identities,
+authorizations, labels, partition lists and prompt settings. A failure stops
+the run. Earlier edits remain in place. Rerun the preview after any interruption.
+
+Run `scripts/test-prune-macos-keychain-acls.sh` for in-memory and disposable
+keychain tests. Add `--interactive` to test a real edit, a second preview and
+a synthetic password read. Only the disposable keychain uses the password
+`synthetic`.
+
 ## §3 macOS — Homebrew cask
 
 - Published to the shared tap **`open-cli-collective/homebrew-tap`** as
