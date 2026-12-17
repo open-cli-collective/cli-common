@@ -64,6 +64,12 @@ const (
 
 // Options configures Open.
 type Options struct {
+	// KeychainNativeReads uses the calling executable for macOS Keychain
+	// reads as well as writes. Use it for secrets frequently rotated by one
+	// CLI, such as OAuth tokens. Each overwrite resets the item's partition
+	// to the writer. Native reads may require approval after a CLI upgrade.
+	// The default reader is /usr/bin/security. Other backends ignore this.
+	KeychainNativeReads bool
 	// AllowedKeys is the CLI's allowed-key allowlist (§2.1/§1.5.2). When
 	// non-empty, Set and Delete reject any key not in this set. When empty,
 	// only key syntax is validated (useful for tooling/tests).

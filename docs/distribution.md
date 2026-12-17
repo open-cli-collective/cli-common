@@ -95,15 +95,26 @@ release has a new hash and is not in the partition list, so a native read prompt
 again and Always Allow adds another entry. Any CLI whose `keychain_probe` (§8)
 selects the macOS Keychain backend has this problem.
 
-`credstore` avoids it by reading secrets through the fixed, system-signed
+By default, `credstore` reads secrets through the fixed, system-signed
 `/usr/bin/security`, whose ACL entry and `apple-tool:` partition entry do not change
 when the CLI does. Metadata, enumeration, writes and deletion stay native.
 
-What a user of a consumer on this read path sees:
+This works well for credentials that change infrequently. On a partitioned
+keychain, [macOS replaces the partition ACL when it writes new secret data](https://github.com/apple-oss-distributions/Security/blob/main/OSX/libsecurity_keychain/lib/Item.cpp#L824-L852).
+A native overwrite can remove `apple-tool:` even when the trusted application
+list still includes `security` (see [#86](https://github.com/open-cli-collective/cli-common/issues/86)).
 
-- One prompt naming `security` for each item that does not trust it yet. Always Allow
-  covers that item from then on; plain Allow covers one read.
-- No prompts for reads across CLI upgrades after that.
+For an OAuth store where the same CLI reads and rotates its own tokens, set
+`credstore.Options.KeychainNativeReads` on every open. The reader then has
+the writer's identity across refreshes. An existing item can need approval
+for the CLI itself, and a new build can need approval again. Run the CLI
+interactively before scheduling jobs. The native path uses macOS prompt
+handling without the helper's 60-second timeout.
+
+For the default reader:
+
+- A prompt naming `security` if either check fails. Always Allow can cover
+  subsequent reads across upgrades until another write. Allow covers one read.
 - The same one prompt again for an item a CLI creates natively, because a new item
   does not trust `security`. Native writes and deletes of an existing item still run
   as the CLI binary, so both lists apply to them.
