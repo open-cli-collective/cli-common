@@ -18,9 +18,16 @@ func openKeyringBackend(kind Backend, cfg backendConfig) (keyringBackend, error)
 	}
 	backend := bytenessBackend{kr: kr}
 	if kind == BackendKeychain && runtime.GOOS == "darwin" {
-		return keychainStableReadBackend{keyringBackend: backend, service: cfg.serviceName, read: readKeychainPassword}, nil
+		return keychainBackend(backend, cfg), nil
 	}
 	return backend, nil
+}
+
+func keychainBackend(native keyringBackend, cfg backendConfig) keyringBackend {
+	if cfg.keychainNativeReads {
+		return native
+	}
+	return keychainStableReadBackend{keyringBackend: native, service: cfg.serviceName, read: readKeychainPassword}
 }
 
 func keyringConfigFromBackendConfig(cfg backendConfig) keyring.Config {

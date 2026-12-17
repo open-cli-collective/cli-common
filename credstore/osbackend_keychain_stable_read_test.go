@@ -9,6 +9,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/byteness/keyring"
 )
 
 type keychainExitCode int
@@ -143,5 +145,42 @@ func TestStableKeychainReadLeavesOtherOperationsNative(t *testing.T) {
 	}
 	if err := b.set(keyringItem{key: "default/token", data: []byte("new")}); err != nil || kr.setCalls != 1 {
 		t.Fatalf("native set error = %v, calls = %d", err, kr.setCalls)
+	}
+}
+
+func TestKeychainReaderSelection(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		opts       *Options
+		wantNative bool
+	}{
+		{"nil", nil, false},
+		{"default", &Options{}, false},
+		{"rotating", &Options{KeychainNativeReads: true}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := buildKeyringConfig(BackendKeychain, "svc", tc.opts, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !cfg.keychainTrustApplication {
+				t.Fatal("new items must trust the native writer")
+			}
+			kr := &captureBytenessKeyring{getRet: keyring.Item{Key: "work/oauth_token", Data: []byte("rotated")}}
+			reader := keychainBackend(bytenessBackend{kr: kr}, cfg)
+			if !tc.wantNative {
+				if _, ok := reader.(keychainStableReadBackend); !ok {
+					t.Fatalf("default reader = %T", reader)
+				}
+				return
+			}
+			if _, ok := reader.(bytenessBackend); !ok {
+				t.Fatalf("rotating reader = %T", reader)
+			}
+			item, err := reader.get("work/oauth_token")
+			if err != nil || string(item.data) != "rotated" || kr.getCalls != 1 {
+				t.Fatalf("native read after rotation: calls=%d, error=%v", kr.getCalls, err)
+			}
+		})
 	}
 }

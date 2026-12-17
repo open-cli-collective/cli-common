@@ -42,6 +42,7 @@ type backendConfig struct {
 	serviceName              string
 	allowedBackend           Backend
 	keychainTrustApplication bool
+	keychainNativeReads      bool
 	fileDir                  string
 	filePasswordFunc         promptFunc
 	passDir                  string
@@ -144,6 +145,7 @@ func buildKeyringConfig(kind Backend, service string, opts *Options, getenv func
 		// the generic "allow access?" dialog for the same binary.
 		if kind == BackendKeychain {
 			cfg.keychainTrustApplication = true
+			cfg.keychainNativeReads = opts != nil && opts.KeychainNativeReads
 		}
 	case BackendOP, BackendOPConnect, BackendOPDesktop:
 		cfg.opItemTitlePrefix = service
