@@ -188,23 +188,32 @@ binary built from a checkout with `make build` is ad-hoc signed by default, so e
 rebuild is a new application and asks for Keychain access again. The family cert's
 private key stays in CI: anyone holding it can mint binaries every user's Keychain
 trusts. Instead, each Makefile target that produces a binary for a CLI that uses the
-Keychain calls the byte-identical `sign-local` macro, which signs with the first valid
+Keychain MUST call the byte-identical `sign-local` macro (repo-layout.md §4), which signs with the first valid
 Apple Development certificate (free from Xcode > Settings > Accounts) under the
 release identifier. That certificate carries a Team ID, so both the DR and the
 `teamid:` partition entry stay the same from one build to the next and a single
-Always Allow covers every later rebuild. In CI, off macOS, with `LOCAL_CODESIGN=0`,
-without a certificate, or when `codesign` fails, the macro leaves the binary ad-hoc,
-says so and keeps the build; only a missing binary (a wrong path in the Makefile)
-fails it. `LOCAL_CODESIGN_IDENTITY` picks another certificate by name or
+Always Allow covers every later rebuild. In CI, off macOS, or with `LOCAL_CODESIGN=0` the
+macro does nothing and prints nothing. Without a certificate, or when `codesign`
+fails, it leaves the binary ad-hoc, prints a note or warning and keeps the build.
+Only a missing binary (a wrong path in the Makefile) fails it. `LOCAL_CODESIGN_IDENTITY` picks another certificate by name or
 SHA-1. A bare `go build` skips it, so build a CLI you will run against stored
-credentials through `make`.
+credentials through `make`. A CLI whose reads go through `/usr/bin/security` gains
+this for its own writes and deletes; a CLI that reads natively gains it for reads
+too.
+
+Signing moves a trust boundary: once a developer allows the signed binary, every
+later local build gets that Keychain access without a prompt, whatever branch it
+was built from. Set `LOCAL_CODESIGN=0` before building code you have not
+reviewed.
 
 ```make
-# sign-local(path,binary): sign a local macOS build with the developer's Apple
-# Development certificate, under the release identifier, so Keychain grants
-# survive rebuilds. Skipped in CI, off macOS, with LOCAL_CODESIGN=0, or without
-# a certificate; a codesign failure warns and keeps the build. A missing binary
-# fails. See cli-common docs/distribution.md.
+# sign-local(path,binary): on macOS outside CI, sign a local build with the
+# developer's Apple Development certificate under the release identifier, so
+# Keychain access by the binary itself keeps its grant across rebuilds.
+# Skipped silently in CI, off macOS, or with LOCAL_CODESIGN=0; warns and keeps
+# the build with no certificate or when codesign fails; fails on a missing
+# binary. LOCAL_CODESIGN_IDENTITY picks a certificate by name or SHA-1.
+# See cli-common docs/distribution.md.
 define sign-local
 @[ -f "$(1)" ] || { echo "error: $(1) not found; fix the path passed to sign-local" >&2; exit 1; }; \
 if [ "$$(uname -s)" = Darwin ] && [ -z "$${CI:-}" ] && [ "$${LOCAL_CODESIGN:-1}" != 0 ]; then \
@@ -217,8 +226,8 @@ endef
 ```
 
 Call it after each `go build` with the output path and binary name, for example
-`$(call sign-local,bin/mycli,mycli)`. A `go install` target passes the installed
-path: `$(call sign-local,$$(d=$$(go env GOBIN); echo $${d:-$$(go env GOPATH)/bin})/mycli,mycli)`.
+`$(call sign-local,bin/mycli,mycli)`. A `go install` target asks the toolchain where the binary went:
+`$(call sign-local,$$(go list -f '{{.Target}}' ./cmd/mycli),mycli)`.
 
 ---
 
