@@ -183,6 +183,60 @@ requirement-language `cdhash`.
 replaces the old ad-hoc one (the Keychain item still holds the old ad-hoc DR); the user
 grants once more and it then sticks. Note this in the release notes.
 
+**Local builds sign with the developer's own Apple Development certificate.** A
+binary built from a checkout with `make build` is ad-hoc signed by default, so every
+rebuild is a new application and asks for Keychain access again. The family cert's
+private key stays in CI: anyone holding it can mint binaries every user's Keychain
+trusts. Instead, each Makefile target that produces a binary for a CLI that uses the
+Keychain MUST call the byte-identical `sign-local` macro (repo-layout.md §4), which signs with the first valid
+Apple Development certificate (free from Xcode > Settings > Accounts) under the
+release identifier. That certificate carries a Team ID, so both the DR and the
+`teamid:` partition entry stay the same from one build to the next and a single
+Always Allow covers every later rebuild. In CI, off macOS, or with `LOCAL_CODESIGN=0` the
+macro does nothing and prints nothing. Without a certificate, or when `codesign`
+fails, it leaves the binary ad-hoc, prints a note or warning and keeps the build.
+Only a missing binary (a wrong path in the Makefile) fails it. `LOCAL_CODESIGN_IDENTITY` picks another certificate by name or
+SHA-1. A bare `go build` skips it, so build a CLI you will run against stored
+credentials through `make`. A CLI whose reads go through `/usr/bin/security` gains
+this for its own writes and deletes; a CLI that reads natively gains it for reads
+too.
+
+Signing moves a trust boundary: once a developer allows the signed binary, every
+later local build gets that Keychain access without a prompt, whatever branch it
+was built from. `LOCAL_CODESIGN=0` only helps when you trust the Makefile,
+since a branch can change the macro or call `codesign` itself; build an unreviewed
+branch with `go build` and only the keyring tags from
+[working-with-secrets.md](working-with-secrets.md) §1.10, typed by hand, or on a
+machine without your Apple Development certificate. Take no other flags from that
+branch's Makefile: a `GOFLAGS` value such as `-toolexec` runs a program during the
+build, and that program could sign the output.
+
+```make
+# sign-local(path,binary): on macOS outside CI, sign a local build with the
+# developer's Apple Development certificate under the release identifier, so
+# Keychain access by the binary itself keeps its grant across rebuilds.
+# Skipped silently in CI, off macOS, or with LOCAL_CODESIGN=0; warns and keeps
+# the build with no certificate or when codesign fails; fails on a missing
+# binary. LOCAL_CODESIGN_IDENTITY picks a certificate by name or SHA-1.
+# A signed build inherits earlier Keychain grants: build unreviewed code with
+# `go build` and only the keyring tags the repo guide names, never flags taken
+# from that branch's Makefile, which may also ignore LOCAL_CODESIGN=0.
+# See cli-common docs/distribution.md.
+define sign-local
+@[ -f "$(1)" ] || { echo "error: $(1) not found; fix the path passed to sign-local" >&2; exit 1; }; \
+if [ "$$(uname -s)" = Darwin ] && [ -z "$${CI:-}" ] && [ "$${LOCAL_CODESIGN:-1}" != 0 ]; then \
+	id="$${LOCAL_CODESIGN_IDENTITY:-$$(security find-identity -v -p codesigning 2>/dev/null | awk '/"Apple Development: /{print $$2; exit}')}"; \
+	if [ -z "$$id" ]; then echo "note: $(2) left ad-hoc signed (no Apple Development certificate)" >&2; \
+	elif out=$$(codesign --force --timestamp=none --sign "$$id" --identifier "org.open-cli-collective.$(2)" "$(1)" 2>&1); then echo "signed $(2) as org.open-cli-collective.$(2)"; \
+	else printf 'warning: could not sign %s, so macOS will ask for Keychain access again:\n%s\n' "$(2)" "$$out" >&2; fi; \
+fi
+endef
+```
+
+Call it after each `go build` with the output path and binary name, for example
+`$(call sign-local,bin/mycli,mycli)`. A `go install` target asks the toolchain where the binary went:
+`$(call sign-local,$$(go list -f '{{.Target}}' ./cmd/mycli),mycli)`.
+
 ---
 
 ### Pruning stale trusted applications

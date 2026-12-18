@@ -131,7 +131,7 @@ Every repo's Makefile MUST provide:
 
 | Target | Does |
 |---|---|
-| `build` | compile the binary/binaries |
+| `build` | compile the binary/binaries; a CLI that uses the macOS Keychain MUST then call `sign-local` on each ([distribution.md](distribution.md)) |
 | `test` | `go test ./...` |
 | `test-cover` | tests with coverage profile |
 | `lint` | `golangci-lint run` |
@@ -139,7 +139,7 @@ Every repo's Makefile MUST provide:
 | `tidy` | `go mod tidy` |
 | `deps` | fetch/verify deps |
 | `check` | `tidy` + `fmt` + `lint` + `test` + `build` — the local pre-push gate |
-| `install` | install to a local bin |
+| `install` | install to a local bin; a `go install` recipe in a Keychain CLI MUST call `sign-local` on the installed binary |
 | `release` / `snapshot` | goreleaser wrappers |
 | `clean` | remove build artifacts |
 
