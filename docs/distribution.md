@@ -203,8 +203,10 @@ too.
 
 Signing moves a trust boundary: once a developer allows the signed binary, every
 later local build gets that Keychain access without a prompt, whatever branch it
-was built from. Set `LOCAL_CODESIGN=0` before building code you have not
-reviewed.
+was built from. `LOCAL_CODESIGN=0` only helps when you trust the Makefile,
+since a branch can change the macro or call `codesign` itself; build an unreviewed
+branch with plain `go build`, or on a machine without your Apple Development
+certificate.
 
 ```make
 # sign-local(path,binary): on macOS outside CI, sign a local build with the
