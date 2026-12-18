@@ -205,8 +205,11 @@ Signing moves a trust boundary: once a developer allows the signed binary, every
 later local build gets that Keychain access without a prompt, whatever branch it
 was built from. `LOCAL_CODESIGN=0` only helps when you trust the Makefile,
 since a branch can change the macro or call `codesign` itself; build an unreviewed
-branch with `go build` and the repo's build tags (the Makefile's `GOFLAGS`),
-which never signs, or on a machine without your Apple Development certificate.
+branch with `go build` and only the keyring tags from
+[working-with-secrets.md](working-with-secrets.md) §1.10, typed by hand, or on a
+machine without your Apple Development certificate. Take no other flags from that
+branch's Makefile: a `GOFLAGS` value such as `-toolexec` runs a program during the
+build, and that program could sign the output.
 
 ```make
 # sign-local(path,binary): on macOS outside CI, sign a local build with the
@@ -216,8 +219,8 @@ which never signs, or on a machine without your Apple Development certificate.
 # the build with no certificate or when codesign fails; fails on a missing
 # binary. LOCAL_CODESIGN_IDENTITY picks a certificate by name or SHA-1.
 # A signed build inherits earlier Keychain grants: build unreviewed code with
-# `go build` and this Makefile's GOFLAGS, since only a trusted Makefile honors
-# LOCAL_CODESIGN=0.
+# `go build` and only the keyring tags the repo guide names, never flags taken
+# from that branch's Makefile, which may also ignore LOCAL_CODESIGN=0.
 # See cli-common docs/distribution.md.
 define sign-local
 @[ -f "$(1)" ] || { echo "error: $(1) not found; fix the path passed to sign-local" >&2; exit 1; }; \
