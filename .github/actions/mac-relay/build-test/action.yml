@@ -1,0 +1,46 @@
+name: build-test
+description: Run the build-test checks on macOS
+inputs:
+  parameters:
+    description: Matrix values
+    default: '{}'
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v5
+      with:
+        go-version-file: go.mod
+    - name: Tidy
+      run: |
+        go mod tidy
+        # Catch both modified tracked and newly-generated untracked
+        # go.mod/go.sum (the latter once later tickets add deps).
+        if [ -n "$(git status --porcelain -- go.mod go.sum)" ]; then
+          echo "go.mod/go.sum not tidy:"
+          git status --porcelain -- go.mod go.sum
+          git diff -- go.mod go.sum
+          exit 1
+        fi
+      shell: bash
+    - name: Build
+      run: go build -v ./...
+      shell: bash
+    - name: Test
+      run: go test -v -race -coverprofile=coverage.out ./...
+      # Standard consumer build configuration (working-with-secrets.md
+      # §1.10): 1Password support is enabled, Passage is disabled.
+      shell: bash
+    - name: Build and test with standard keyring tags
+      run: |
+        go build -tags keyring_nopassage ./...
+        go test -race -tags keyring_nopassage ./...
+      # Optional compliance/minimal-dependency build configuration:
+      # 1Password support is compiled out but exposed file/pass backends
+      # remain enabled.
+      shell: bash
+    - name: Build and test with no-1Password opt-out tags
+      run: |
+        go build -tags keyring_no1password,keyring_nopassage ./...
+        go test -race -tags keyring_no1password,keyring_nopassage ./...
+
+      shell: bash
