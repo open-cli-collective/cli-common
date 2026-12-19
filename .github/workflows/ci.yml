@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -52,6 +52,19 @@ jobs:
         run: |
           go build -tags keyring_no1password,keyring_nopassage ./...
           go test -race -tags keyring_no1password,keyring_nopassage ./...
+
+  build-test-macos:
+    uses: open-cli-collective/mac-relay/.github/workflows/build.yml@a7b2aa268a019092782bf5559c5aa0e85e011e23
+    with:
+      task: build-test
+
+  build-test-gate:
+    name: build-test (macos-latest)
+    needs: build-test-macos
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.build-test-macos.result }}" = success
 
   lint:
     runs-on: ubuntu-latest
