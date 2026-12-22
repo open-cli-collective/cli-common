@@ -48,8 +48,10 @@ add the draft condition too (§7).
 
 GitHub counts a skipped job as a passing required check, so the `pull_request`
 trigger MUST list `ready_for_review` in `types`. Without it, marking a draft
-ready starts no run and the PR can merge untested. `converted_to_draft` lets the
-`concurrency` group cancel a run that is in progress when a PR returns to draft.
+ready starts no run and the PR can merge untested. A workflow whose `concurrency`
+group cancels in-progress runs MUST also list `converted_to_draft`, so returning a
+PR to draft cancels its current run. Leave it out of workflows without such a
+group, where it only starts an extra run.
 
 ---
 
