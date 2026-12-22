@@ -40,6 +40,19 @@ A `concurrency` group keyed on the ref with `cancel-in-progress: true` MUST be
 set, so a force-push or rapid re-push cancels the superseded run rather than
 queueing redundant work.
 
+**Draft PRs do not build.** Every job except `pr-title` MUST carry
+`if: github.event_name != 'pull_request' || github.event.pull_request.draft == false`,
+in `ci.yml` and in any other workflow a pull request triggers. A job that needs a
+gated job is skipped with it, unless its condition uses `always()`; those must
+add the draft condition too (§7).
+
+GitHub counts a skipped job as a passing required check, so the `pull_request`
+trigger MUST list `ready_for_review` in `types`. Without it, marking a draft
+ready starts no run and the PR can merge untested. A workflow whose `concurrency`
+group cancels in-progress runs MUST also list `converted_to_draft`, so returning a
+PR to draft cancels its current run. Leave it out of workflows without such a
+group, where it only starts an extra run.
+
 ---
 
 ## §2 Jobs — build, test, lint as separate jobs
@@ -78,8 +91,8 @@ points, every squash-message mode is covered.
 *per leg* (`build (ubuntu-latest)`, `build (windows-latest)`, …), and that
 shifting set is not a stable name branch protection can require. So the OS matrix
 is a **non-required** `build-platform` job, and a final **required** `build` job
-(`needs: build-platform`, `if: always()`) fails if any leg failed or was
-cancelled (a skipped leg does not fail it). Branch
+(`needs: build-platform`, `if: always()` plus the §1 draft condition) fails if
+any leg failed or was cancelled (a skipped leg does not fail it). Branch
 protection requires the stable `build`; the per-leg names stay informational. See
 §7 for the shape.
 
@@ -178,9 +191,11 @@ name: CI
 on:
   push: { branches: [main] }
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]   # §1
 concurrency: { group: ci-${{ github.ref }}, cancel-in-progress: true }
 jobs:
   build-platform:                          # OS matrix — NOT a required check
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     name: build (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -192,7 +207,7 @@ jobs:
         with: { go-version-file: go.mod }                              # §3
   build:                                   # required aggregate — stable check name
     needs: [build-platform]
-    if: ${{ always() }}
+    if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     runs-on: ubuntu-latest
     steps:
       # fail only on a real failure/cancellation; a skipped leg (e.g. a future
@@ -200,18 +215,21 @@ jobs:
       - if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
         run: echo "::error::a build-platform leg failed or was cancelled" && exit 1
   test:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: open-cli-collective/.github/actions/go-test@v1
         with: { go-version-file: go.mod }
   lint:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: open-cli-collective/.github/actions/go-lint@v1
         with: { go-version-file: go.mod }   # golangci version is pinned inside the composite (§5)
   identity-check:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
