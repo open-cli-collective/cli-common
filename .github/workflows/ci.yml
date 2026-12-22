@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 
 # bash on every runner (Git Bash on windows-latest): avoids PowerShell
 # native-arg mangling of flags like -coverprofile=coverage.out, and lets
@@ -14,6 +15,7 @@ defaults:
 
 jobs:
   build-test:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     strategy:
       fail-fast: false
       matrix:
@@ -54,6 +56,7 @@ jobs:
           go test -race -tags keyring_no1password,keyring_nopassage ./...
 
   build-test-macos:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     uses: open-cli-collective/mac-relay/.github/workflows/build.yml@a7b2aa268a019092782bf5559c5aa0e85e011e23
     with:
       task: build-test
@@ -61,12 +64,13 @@ jobs:
   build-test-gate:
     name: build-test (macos-latest)
     needs: build-test-macos
-    if: ${{ always() }}
+    if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     runs-on: ubuntu-latest
     steps:
       - run: test "${{ needs.build-test-macos.result }}" = success
 
   lint:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
