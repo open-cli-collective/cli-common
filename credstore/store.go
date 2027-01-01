@@ -135,6 +135,12 @@ var (
 	// the wrapped error is actionable (names the backend, the probe
 	// operation, and remediation) and contains no secret material.
 	ErrSecretServiceFailClosed = errors.New("credstore: secret-service unavailable, failing closed")
+	// ErrAccessDenied is returned when the credential is stored but the OS
+	// did not let this process read it: on macOS, a Keychain prompt that
+	// was denied, dismissed, unanswered or could not be shown. It never
+	// matches ErrNotFound, because telling the user to store the
+	// credential again would be wrong.
+	ErrAccessDenied = errors.New("credstore: access to the saved credential was refused")
 )
 
 // KeyError is returned by Set/Delete when a key is not in the Store's
@@ -391,7 +397,8 @@ func (s *Store) Close() error {
 	return nil
 }
 
-// Get returns the value at (profile, key). Missing entry → ErrNotFound.
+// Get returns the value at (profile, key). Missing entry → ErrNotFound;
+// an entry the OS refused to release → ErrAccessDenied.
 // Read paths are syntax-validated but intentionally not allowlist-gated
 // (§1.5.2 gates Set/Delete only): a key written before an allowlist
 // change must stay readable.

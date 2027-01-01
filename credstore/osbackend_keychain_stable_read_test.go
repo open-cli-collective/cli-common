@@ -103,7 +103,11 @@ func TestStableKeychainReadErrorMapping(t *testing.T) {
 		want error
 	}{
 		{"missing", keychainExitCode(44), errKeyringItemNotFound},
-		{"denied", keychainExitCode(36), keychainExitCode(36)},
+		{"canceled", keychainExitCode(128), ErrAccessDenied},
+		{"denied", keychainExitCode(51), ErrAccessDenied},
+		{"prompt not allowed", keychainExitCode(36), ErrAccessDenied},
+		{"asleep", keychainExitCode(24), ErrAccessDenied},
+		{"other failure", keychainExitCode(1), keychainExitCode(1)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := readKeychainPasswordWith(context.Background(), "svc", "acct", func(context.Context, ...string) ([]byte, error) {
@@ -111,6 +115,9 @@ func TestStableKeychainReadErrorMapping(t *testing.T) {
 			})
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("read error = %v, want %v", err, tc.want)
+			}
+			if !errors.Is(tc.want, ErrAccessDenied) && errors.Is(err, ErrAccessDenied) {
+				t.Fatalf("read error = %v, must not report refused access", err)
 			}
 		})
 	}
@@ -122,7 +129,7 @@ func TestStableKeychainReadTimeoutNamesThePendingApproval(t *testing.T) {
 	_, err := readKeychainPasswordWith(ctx, "svc", "acct", func(context.Context, ...string) ([]byte, error) {
 		return nil, keychainExitCode(-1)
 	})
-	if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "/usr/bin/security") {
+	if !errors.Is(err, context.Canceled) || !errors.Is(err, ErrAccessDenied) || !strings.Contains(err.Error(), "/usr/bin/security") {
 		t.Fatalf("read error = %v, want cancellation naming the security approval", err)
 	}
 }
@@ -174,7 +181,7 @@ func TestKeychainReaderSelection(t *testing.T) {
 				}
 				return
 			}
-			if _, ok := reader.(bytenessBackend); !ok {
+			if _, ok := reader.(keychainNativeReadBackend); !ok {
 				t.Fatalf("rotating reader = %T", reader)
 			}
 			item, err := reader.get("work/oauth_token")
