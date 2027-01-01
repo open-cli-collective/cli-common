@@ -25,7 +25,7 @@ func openKeyringBackend(kind Backend, cfg backendConfig) (keyringBackend, error)
 
 func keychainBackend(native keyringBackend, cfg backendConfig) keyringBackend {
 	if cfg.keychainNativeReads {
-		return native
+		return keychainNativeReadBackend{keyringBackend: native}
 	}
 	return keychainStableReadBackend{keyringBackend: native, service: cfg.serviceName, read: readKeychainPassword}
 }

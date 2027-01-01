@@ -42,7 +42,7 @@ func TestNativeKeychainRotation(t *testing.T) {
 		t.Fatal(err)
 	}
 	be := keychainBackend(bytenessBackend{kr: kr}, cfg)
-	if _, ok := be.(bytenessBackend); !ok {
+	if _, ok := be.(keychainNativeReadBackend); !ok {
 		t.Fatal("rotating store must use the native reader")
 	}
 	const rotated = "synthetic\x00rotated\n"

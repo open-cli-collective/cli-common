@@ -59,11 +59,20 @@ func readKeychainPasswordWith(ctx context.Context, service, account string, run 
 	output, err := run(ctx, "find-generic-password", "-s", service, "-a", account, "-g")
 	if err != nil {
 		var status interface{ ExitCode() int }
-		if errors.As(err, &status) && status.ExitCode() == 44 {
-			return nil, errKeyringItemNotFound
+		if errors.As(err, &status) {
+			// security exits with the low byte of the Keychain status.
+			switch status.ExitCode() {
+			case 44: // errSecItemNotFound
+				return nil, errKeyringItemNotFound
+			case 128, // errSecUserCanceled
+				51, // errSecAuthFailed
+				36, // errSecInteractionNotAllowed
+				24: // errSecInDarkWake
+				return nil, fmt.Errorf("%w: %w", errKeychainAccessDenied, err)
+			}
 		}
 		if ctx.Err() != nil {
-			return nil, fmt.Errorf("macOS Keychain read timed out or was canceled, possibly waiting for approval to let /usr/bin/security read the item: %w", ctx.Err())
+			return nil, fmt.Errorf("%w: macOS Keychain read timed out or was canceled, possibly waiting for approval to let /usr/bin/security read the item: %w", errKeychainAccessDenied, ctx.Err())
 		}
 		return nil, fmt.Errorf("macOS Keychain read failed: %w", err)
 	}
